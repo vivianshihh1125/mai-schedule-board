@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { GanttBoard } from './components/GanttBoard'
 import { Legend } from './components/Legend'
+import { OrderDetailModal } from './components/OrderDetailModal'
 import { PasswordGate } from './components/PasswordGate'
 import { loadScheduleWithFallback } from './data/adapter'
 import { STORES } from './data/stores'
-import type { DayKey, ScheduleSnapshot } from './types'
+import type { Appointment, DayKey, ScheduleSnapshot } from './types'
 import { formatUpdatedAt } from './lib/time'
 import { isVisibleStatus } from './lib/status'
 import { AuthRequiredError, fetchAuthStatus, logoutBoard } from './lib/auth'
@@ -12,13 +13,17 @@ import './App.css'
 
 type AuthPhase = 'checking' | 'gate' | 'ready'
 
+const DEFAULT_STORE_ID =
+  STORES.find((s) => s.id === 'luoxiu')?.id ?? STORES[0]?.id ?? 'luoxiu'
+
 export default function App() {
   const [authPhase, setAuthPhase] = useState<AuthPhase>('checking')
   const [day, setDay] = useState<DayKey>('today')
-  const [storeId, setStoreId] = useState<string>(STORES[0]?.id ?? 'luoxiu')
+  const [storeId, setStoreId] = useState<string>(DEFAULT_STORE_ID)
   const [snap, setSnap] = useState<ScheduleSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Appointment | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -64,6 +69,7 @@ export default function App() {
 
   useEffect(() => {
     if (authPhase !== 'ready') return
+    setSelected(null)
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, storeId, authPhase])
@@ -216,6 +222,7 @@ export default function App() {
             <GanttBoard
               therapists={visible.therapists}
               appointments={visible.appointments}
+              onSelectAppointment={setSelected}
             />
           )
         ) : (
@@ -224,9 +231,16 @@ export default function App() {
       </main>
 
       <footer className="foot">
-        <span>营业参考 10:30–22:30</span>
+        <span>营业参考 10:30–24:00</span>
         <span>只读看板 · 账号仅服务端同步</span>
       </footer>
+
+      {selected ? (
+        <OrderDetailModal
+          appointment={selected}
+          onClose={() => setSelected(null)}
+        />
+      ) : null}
     </div>
   )
 }

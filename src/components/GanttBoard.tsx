@@ -18,6 +18,7 @@ interface Props {
   therapists: Therapist[]
   appointments: Appointment[]
   now?: Date
+  onSelectAppointment?: (appointment: Appointment) => void
 }
 
 function clamp(n: number, min: number, max: number) {
@@ -57,9 +58,11 @@ function verticalMarker(at: Date) {
 function TherapistLane({
   therapist,
   items,
+  onSelectAppointment,
 }: {
   therapist: Therapist
   items: Appointment[]
+  onSelectAppointment?: (appointment: Appointment) => void
 }) {
   return (
     <div className="vline" style={{ minWidth: LANE_MIN_WIDTH }}>
@@ -135,7 +138,14 @@ function TherapistLane({
           )
 
           return (
-            <div key={a.id} className="vbar-group" title={title}>
+            <button
+              key={a.id}
+              type="button"
+              className="vbar-group"
+              title={title}
+              aria-label={`${a.serviceName}，${statusText}`}
+              onClick={() => onSelectAppointment?.(a)}
+            >
               <div className="vbar vbar-scheduled" style={scheduled} aria-hidden />
               {a.scheduledArrivalAt ? (
                 <div
@@ -169,7 +179,7 @@ function TherapistLane({
                   {label}
                 </div>
               )}
-            </div>
+            </button>
           )
         })}
       </div>
@@ -177,7 +187,12 @@ function TherapistLane({
   )
 }
 
-export function GanttBoard({ therapists, appointments, now = new Date() }: Props) {
+export function GanttBoard({
+  therapists,
+  appointments,
+  now = new Date(),
+  onSelectAppointment,
+}: Props) {
   const ticks = hourTicks(GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
   const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
   const nowMin = minutesOfDay(now)
@@ -243,6 +258,7 @@ export function GanttBoard({ therapists, appointments, now = new Date() }: Props
                 key={t.id}
                 therapist={t}
                 items={byTherapist.get(t.id) || []}
+                onSelectAppointment={onSelectAppointment}
               />
             ))}
           </div>

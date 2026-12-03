@@ -18,6 +18,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
+import { STORE_MAP } from './stores.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
@@ -87,11 +88,6 @@ const STATUS_LABELS = {
   11: '投诉已处理',
   12: '挂单',
 }
-
-const STORE_MAP = [
-  { id: 'luoxiu', adminId: 261, name: '罗秀创邑店' },
-  { id: 'huali', adminId: 279, name: '华理美乐源' },
-]
 
 function loadEnvFile() {
   for (const name of ['.env.local', '.env']) {

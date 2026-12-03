@@ -1,22 +1,14 @@
 import type { Store, Therapist } from '../types'
+import cooperating from './cooperating-stores.json' with { type: 'json' }
 
-/** Target stores for the board (FastAdmin store_id). */
-export const STORES: Store[] = [
-  {
-    id: 'luoxiu',
-    adminId: 261,
-    name: '罗秀创邑店',
-    openHour: 10.5,
-    closeHour: 24,
-  },
-  {
-    id: 'huali',
-    adminId: 279,
-    name: '华理美乐源',
-    openHour: 10.5,
-    closeHour: 24,
-  },
-]
+/** Cooperating stores from 服务商门店编号对照表（状态=合作中）. */
+export const STORES: Store[] = cooperating.map((s) => ({
+  id: s.id,
+  adminId: s.adminId,
+  name: s.name,
+  openHour: 10.5,
+  closeHour: 24,
+}))
 
 /** Default Gantt window — 10:30 → 24:00 (midnight). */
 export const GANTT_OPEN_MINUTES = 10 * 60 + 30

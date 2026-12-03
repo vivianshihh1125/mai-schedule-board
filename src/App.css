@@ -565,11 +565,23 @@
   right: 0.28rem;
   top: 0;
   bottom: 0;
-  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  z-index: 2;
 }
 
-.vbar-group > * {
-  pointer-events: auto;
+.vbar-group:focus-visible {
+  outline: 2px solid var(--primary, #2563eb);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 
 .vbar {
@@ -687,5 +699,118 @@
 
   .vline {
     width: 128px;
+  }
+}
+
+/* —— Order detail modal —— */
+.order-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgb(15 23 42 / 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.order-modal {
+  width: min(100%, 420px);
+  max-height: min(88dvh, 640px);
+  overflow: auto;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: #fff;
+  box-shadow: 0 18px 50px rgb(15 23 42 / 0.22);
+  outline: none;
+}
+
+.order-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: #fff;
+  z-index: 1;
+}
+
+.order-modal-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.order-modal-close {
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.order-modal-close:hover {
+  background: #eef2f7;
+}
+
+.order-modal-close:focus-visible {
+  outline: 2px solid var(--primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.order-modal-dl {
+  margin: 0;
+  padding: 0.85rem 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.order-modal-dl > div {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.order-modal-dl dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.order-modal-dl dd {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 550;
+  word-break: break-word;
+}
+
+.order-modal-dl .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+@media (max-width: 420px) {
+  .order-modal-backdrop {
+    padding: 0.65rem;
+    align-items: flex-end;
+  }
+
+  .order-modal {
+    width: 100%;
+    max-height: 85dvh;
+    border-radius: 16px 16px 12px 12px;
   }
 }
