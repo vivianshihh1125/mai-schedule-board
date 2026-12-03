@@ -1,53 +1,150 @@
 import { syncSchedule, readCache } from './adminClient.mjs'
+import { buildMockCache } from './mockCache.mjs'
+import {
+  clearSessionCookie,
+  isGateEnabled,
+  loadEnvFile,
+  mintSessionCookie,
+  readJsonBody,
+  readSession,
+  verifyPassword,
+} from './boardAuth.mjs'
 
-function sendJson(res, status, body) {
+function sendJson(res, status, body, extraHeaders = {}) {
   res.statusCode = status
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
   res.setHeader('Cache-Control', 'no-store')
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    res.setHeader(k, v)
+  }
   res.end(JSON.stringify(body))
+}
+
+async function resolveCache({ force = false } = {}) {
+  loadEnvFile()
+  if (!force) {
+    const existing = readCache()
+    if (existing) return existing
+  }
+  try {
+    return await syncSchedule()
+  } catch (err) {
+    const existing = readCache()
+    if (existing) {
+      return {
+        ...existing,
+        meta: {
+          ...(existing.meta || {}),
+          syncWarning: String(err?.message || err),
+        },
+      }
+    }
+    return buildMockCache()
+  }
+}
+
+function requireBoardAuth(req, res) {
+  const session = readSession(req)
+  if (session.ok) return true
+  sendJson(res, 401, { ok: false, error: '未授权', code: 'UNAUTHORIZED' })
+  return false
+}
+
+function attachApi(middlewares) {
+  middlewares.use(async (req, res, next) => {
+    try {
+      const url = req.url?.split('?')[0]
+
+      if (url === '/api/auth/status' && req.method === 'GET') {
+        const enabled = isGateEnabled()
+        const session = readSession(req)
+        return sendJson(res, 200, {
+          ok: true,
+          required: enabled,
+          authenticated: session.ok,
+        })
+      }
+
+      if (url === '/api/auth/login' && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        if (!isGateEnabled()) {
+          return sendJson(res, 200, { ok: true, authenticated: true, open: true })
+        }
+        if (!verifyPassword(body.password)) {
+          return sendJson(res, 401, { ok: false, error: '密码错误' })
+        }
+        const { header } = mintSessionCookie()
+        return sendJson(
+          res,
+          200,
+          { ok: true, authenticated: true },
+          { 'Set-Cookie': header },
+        )
+      }
+
+      if (url === '/api/auth/logout' && req.method === 'POST') {
+        return sendJson(
+          res,
+          200,
+          { ok: true },
+          { 'Set-Cookie': clearSessionCookie() },
+        )
+      }
+
+      if (url === '/api/schedule' && req.method === 'GET') {
+        if (!requireBoardAuth(req, res)) return
+        const cache = await resolveCache({ force: false })
+        return sendJson(res, 200, cache)
+      }
+
+      if (url === '/api/refresh' && req.method === 'POST') {
+        if (!requireBoardAuth(req, res)) return
+        try {
+          const cache = await syncSchedule()
+          return sendJson(res, 200, {
+            ok: true,
+            syncedAt: cache.syncedAt,
+            appointmentCount: cache.appointments.length,
+            therapistCount: cache.therapists.length,
+            cache,
+          })
+        } catch (err) {
+          const fallback = readCache() || buildMockCache()
+          return sendJson(res, 200, {
+            ok: true,
+            warning: String(err?.message || err),
+            syncedAt: fallback.syncedAt,
+            appointmentCount: fallback.appointments.length,
+            therapistCount: fallback.therapists.length,
+            cache: fallback,
+          })
+        }
+      }
+    } catch (err) {
+      return sendJson(res, 500, {
+        ok: false,
+        error: String(err?.message || err),
+      })
+    }
+    next()
+  })
 }
 
 /**
  * Dev/preview middleware:
- *   GET  /api/schedule  → cached snapshot (syncs if missing)
- *   POST /api/refresh   → force re-sync from admin (server-side credentials)
+ *   GET  /api/auth/status
+ *   POST /api/auth/login | /api/auth/logout
+ *   GET  /api/schedule   (auth)
+ *   POST /api/refresh    (auth; admin secrets server-side)
  */
 export function scheduleApiPlugin() {
   return {
     name: 'mai-schedule-api',
     configureServer(server) {
-      server.middlewares.use(async (req, res, next) => {
-        try {
-          const url = req.url?.split('?')[0]
-          if (url === '/api/schedule' && req.method === 'GET') {
-            let cache = readCache()
-            if (!cache) {
-              cache = await syncSchedule()
-            }
-            return sendJson(res, 200, cache)
-          }
-          if (url === '/api/refresh' && req.method === 'POST') {
-            const cache = await syncSchedule()
-            return sendJson(res, 200, {
-              ok: true,
-              syncedAt: cache.syncedAt,
-              appointmentCount: cache.appointments.length,
-              therapistCount: cache.therapists.length,
-              cache,
-            })
-          }
-        } catch (err) {
-          return sendJson(res, 500, {
-            ok: false,
-            error: String(err?.message || err),
-          })
-        }
-        next()
-      })
+      attachApi(server.middlewares)
     },
     configurePreviewServer(server) {
-      // Same routes for `vite preview`
-      return this.configureServer(server)
+      attachApi(server.middlewares)
     },
   }
 }

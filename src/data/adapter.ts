@@ -9,6 +9,7 @@ import type {
 import { GANTT_CLOSE_MINUTES, GANTT_OPEN_MINUTES } from './stores'
 import { buildMockAppointments, mockDayDates, mockTherapistsForStores } from './mock'
 import { resolveDayDate } from '../lib/time'
+import { AuthRequiredError } from '../lib/auth'
 
 function reviveAppointment(raw: ScheduleCacheFile['appointments'][number]): Appointment {
   return {
@@ -49,7 +50,6 @@ function filterSnapshot(
     (t) => storeIds.includes(t.storeId) && therapistIds.has(t.id),
   )
 
-  // Keep rows for therapists with appointments; if empty day, show store therapists from cache
   if (therapists.length === 0) {
     therapists = cache.therapists.filter((t) => storeIds.includes(t.storeId))
   }
@@ -70,7 +70,6 @@ function filterSnapshot(
   }
 }
 
-/** Mock adapter — offline / CI / no credentials. */
 export const mockAdapter: ScheduleDataAdapter = {
   async loadSchedule(params) {
     const { today, tomorrow } = mockDayDates(params.now)
@@ -95,52 +94,47 @@ export const mockAdapter: ScheduleDataAdapter = {
   },
 }
 
-/**
- * HTTP adapter — reads server cache via /api/schedule.
- * POST /api/refresh pulls from FastAdmin using server-only env credentials.
- */
+async function parseApiError(res: Response): Promise<never> {
+  const body = await res.json().catch(() => ({}))
+  if (res.status === 401 || body?.code === 'UNAUTHORIZED') {
+    throw new AuthRequiredError(body?.error || '需要密码')
+  }
+  throw new Error(body?.error || `请求失败 (${res.status})`)
+}
+
 export const httpAdapter: ScheduleDataAdapter = {
   async loadSchedule(params) {
     if (params.refresh) {
-      const refreshRes = await fetch('/api/refresh', { method: 'POST' })
+      const refreshRes = await fetch('/api/refresh', {
+        method: 'POST',
+        credentials: 'include',
+      })
+      if (!refreshRes.ok) await parseApiError(refreshRes)
       const refreshBody = await refreshRes.json()
-      if (!refreshRes.ok || refreshBody?.ok === false) {
-        throw new Error(refreshBody?.error || `刷新失败 (${refreshRes.status})`)
+      if (refreshBody?.ok === false) {
+        throw new Error(refreshBody?.error || '刷新失败')
       }
       if (refreshBody.cache) {
         return filterSnapshot(refreshBody.cache as ScheduleCacheFile, params)
       }
     }
 
-    const res = await fetch('/api/schedule')
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      throw new Error(body?.error || `加载失败 (${res.status})`)
-    }
+    const res = await fetch('/api/schedule', { credentials: 'include' })
+    if (!res.ok) await parseApiError(res)
     const cache = (await res.json()) as ScheduleCacheFile
     return filterSnapshot(cache, params)
   },
 }
 
-/**
- * Prefer HTTP when running under Vite (API plugin present).
- * Falls back to mock if the API is unreachable.
- */
 export async function loadScheduleWithFallback(
   params: LoadScheduleParams,
 ): Promise<ScheduleSnapshot> {
   try {
     return await httpAdapter.loadSchedule(params)
   } catch (err) {
+    if (err instanceof AuthRequiredError) throw err
     console.warn('[schedule] API unavailable, using mock:', err)
     const snap = await mockAdapter.loadSchedule(params)
     return { ...snap, source: 'mock' }
   }
-}
-
-/** Stub for a future dedicated sync endpoint / CSV import. */
-export async function syncFromAdminStub(): Promise<never> {
-  throw new Error(
-    'Use POST /api/refresh (server-side). Direct browser login to admin is not supported.',
-  )
 }

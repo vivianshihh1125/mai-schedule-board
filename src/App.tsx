@@ -1,19 +1,44 @@
 import { useEffect, useMemo, useState } from 'react'
 import { GanttBoard } from './components/GanttBoard'
 import { Legend } from './components/Legend'
+import { PasswordGate } from './components/PasswordGate'
 import { loadScheduleWithFallback } from './data/adapter'
 import { STORES } from './data/stores'
 import type { DayKey, ScheduleSnapshot } from './types'
 import { formatUpdatedAt } from './lib/time'
 import { isVisibleStatus } from './lib/status'
+import { AuthRequiredError, fetchAuthStatus, logoutBoard } from './lib/auth'
 import './App.css'
 
+type AuthPhase = 'checking' | 'gate' | 'ready'
+
 export default function App() {
+  const [authPhase, setAuthPhase] = useState<AuthPhase>('checking')
   const [day, setDay] = useState<DayKey>('today')
   const [storeId, setStoreId] = useState<string>(STORES[0]?.id ?? 'luoxiu')
   const [snap, setSnap] = useState<ScheduleSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const status = await fetchAuthStatus()
+        if (cancelled) return
+        if (status.required && !status.authenticated) {
+          setAuthPhase('gate')
+        } else {
+          setAuthPhase('ready')
+        }
+      } catch {
+        if (!cancelled) setAuthPhase('ready')
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function load(opts?: { refresh?: boolean }) {
     setLoading(true)
@@ -26,6 +51,11 @@ export default function App() {
       })
       setSnap(next)
     } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        setAuthPhase('gate')
+        setSnap(null)
+        return
+      }
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setLoading(false)
@@ -33,9 +63,10 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (authPhase !== 'ready') return
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, storeId])
+  }, [day, storeId, authPhase])
 
   const visible = useMemo(() => {
     if (!snap) return null
@@ -59,6 +90,24 @@ export default function App() {
 
   const storeName = STORES.find((s) => s.id === storeId)?.name ?? ''
 
+  if (authPhase === 'checking') {
+    return (
+      <div className="gate">
+        <p className="gate-checking">正在检查访问权限…</p>
+      </div>
+    )
+  }
+
+  if (authPhase === 'gate') {
+    return (
+      <PasswordGate
+        onSuccess={() => {
+          setAuthPhase('ready')
+        }}
+      />
+    )
+  }
+
   return (
     <div className="app">
       <header className="sticky-bar">
@@ -67,14 +116,28 @@ export default function App() {
             <p className="brand">麦悠悠</p>
             <h1 className="title">养生师排钟看板</h1>
           </div>
-          <button
-            type="button"
-            className="btn-refresh"
-            disabled={loading}
-            onClick={() => void load({ refresh: true })}
-          >
-            {loading ? '加载中' : '刷新'}
-          </button>
+          <div className="header-actions">
+            <button
+              type="button"
+              className="btn-refresh"
+              disabled={loading}
+              onClick={() => void load({ refresh: true })}
+            >
+              {loading ? '加载中' : '刷新'}
+            </button>
+            <button
+              type="button"
+              className="btn-logout"
+              onClick={() => {
+                void logoutBoard().then(() => {
+                  setSnap(null)
+                  setAuthPhase('gate')
+                })
+              }}
+            >
+              退出
+            </button>
+          </div>
         </div>
 
         <div className="filters">

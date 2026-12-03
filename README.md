@@ -8,14 +8,24 @@
 
 ```bash
 cd schedule-board
-cp .env.example .env.local   # 填入后台账号（仅服务端使用）
+cp .env.example .env.local   # 填入 BOARD_ACCESS_PASSWORD / MAI_ADMIN_*（仅服务端）
 npm install
 npm run sync                 # 从 FastAdmin 拉今日+明日并缓存
 npm run dev                  # http://127.0.0.1:5173
+# 生产 / publish-app：
+npm run build && npm start   # Node 托管 dist + /api/*
 ```
 
-- `刷新` → `POST /api/refresh`（服务端登录后台，密码不进前端包）
-- 无凭证 / API 失败时回退 mock
+### 环境变量（全部服务端）
+| 变量 | 用途 |
+|------|------|
+| `BOARD_ACCESS_PASSWORD` | 分享门禁；空则不设密码门 |
+| `BOARD_SESSION_SECRET` | 可选，会话 HMAC |
+| `MAI_ADMIN_USER` / `MAI_ADMIN_PASSWORD` | 后台同步（仅 `/api/refresh`） |
+
+- 门禁：`POST /api/auth/login` 校验密码 → HttpOnly cookie；前端不含明文密码
+- `刷新` → 已登录会话下 `POST /api/refresh`（托管服务器用 admin env，非 Cursor agent token）
+- 无 admin 凭证时回退缓存 / mock
 
 ## 状态展示
 
