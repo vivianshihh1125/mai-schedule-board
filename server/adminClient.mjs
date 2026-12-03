@@ -112,6 +112,9 @@ function loadEnvFile() {
   }
 }
 
+/** Business day rolls at 02:00 Asia/Shanghai (not calendar midnight). */
+const BUSINESS_DAY_ROLLOVER_HOUR = 2
+
 function shanghaiDateString(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -119,6 +122,14 @@ function shanghaiDateString(d = new Date()) {
     month: '2-digit',
     day: '2-digit',
   }).format(d)
+}
+
+/** Before 02:00 Shanghai still belongs to the previous calendar day. */
+function shanghaiBusinessDateString(d = new Date()) {
+  const shifted = new Date(
+    d.getTime() - BUSINESS_DAY_ROLLOVER_HOUR * 60 * 60 * 1000,
+  )
+  return shanghaiDateString(shifted)
 }
 
 function nextShanghaiDate(dateStr) {
@@ -571,7 +582,7 @@ function mergeScopedIntoCache(existing, mapped, { storeIds, rangeStart, rangeEnd
   }
   for (const t of mapped.therapists) therapistsById.set(t.id, t)
 
-  const today = shanghaiDateString()
+  const today = shanghaiBusinessDateString()
   const tomorrow = nextShanghaiDate(today)
   const appointments = [...kept, ...mapped.appointments]
 
@@ -639,11 +650,12 @@ export async function syncSchedule({
     }
   }
 
-  const today = shanghaiDateString()
+  // Business-day「今日」(rolls at 02:00 Asia/Shanghai).
+  const today = shanghaiBusinessDateString()
   let rangeStart = today
   let rangeEnd = nextShanghaiDate(today)
   // Board is today-only, but FastAdmin filters by 预约到店(make_date). Keep
-  // tomorrow in the window so early clock-ins for 明日预约 still sync.
+  // next calendar/business day in the window so early clock-ins still sync.
   if (day === 'today' || day == null) {
     rangeStart = today
     rangeEnd = nextShanghaiDate(today)

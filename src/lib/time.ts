@@ -2,6 +2,9 @@ import type { Appointment, DayKey } from '../types'
 
 const SHANGHAI = 'Asia/Shanghai'
 
+/** Business day rolls at 02:00 Asia/Shanghai (not calendar midnight). */
+export const BUSINESS_DAY_ROLLOVER_HOUR = 2
+
 export function shanghaiDateString(d: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: SHANGHAI,
@@ -12,13 +15,30 @@ export function shanghaiDateString(d: Date): string {
 }
 
 /**
- * Calendar day the board should place an order on.
+ * Shop business date for an instant: before 02:00 Shanghai still counts as
+ * the previous calendar day (e.g. Dec 4 01:30 → 2025-12-03).
+ */
+export function shanghaiBusinessDateString(d: Date = new Date()): string {
+  const shifted = new Date(
+    d.getTime() - BUSINESS_DAY_ROLLOVER_HOUR * 60 * 60 * 1000,
+  )
+  return shanghaiDateString(shifted)
+}
+
+export function nextShanghaiDate(dateStr: string): string {
+  const anchor = new Date(`${dateStr}T12:00:00+08:00`)
+  const next = new Date(anchor.getTime() + 24 * 60 * 60 * 1000)
+  return shanghaiDateString(next)
+}
+
+/**
+ * Calendar day the board should place an order on (business-day aware).
  * Prefer actual clock-in (covers 明日预约但今日提前起钟).
  */
 export function boardDateForAppointment(a: Appointment): string {
-  if (a.actualStartAt) return shanghaiDateString(a.actualStartAt)
-  if (a.scheduledArrivalAt) return shanghaiDateString(a.scheduledArrivalAt)
-  return shanghaiDateString(a.scheduledStartAt)
+  if (a.actualStartAt) return shanghaiBusinessDateString(a.actualStartAt)
+  if (a.scheduledArrivalAt) return shanghaiBusinessDateString(a.scheduledArrivalAt)
+  return shanghaiBusinessDateString(a.scheduledStartAt)
 }
 
 export function shanghaiDayLabel(d: Date): string {
@@ -34,7 +54,7 @@ export function resolveDayDate(
   day: DayKey,
   now: Date = new Date(),
 ): { date: string; dateLabel: string } {
-  const todayStr = shanghaiDateString(now)
+  const todayStr = shanghaiBusinessDateString(now)
   const todayAnchor = new Date(`${todayStr}T12:00:00+08:00`)
   if (day === 'today') {
     return { date: todayStr, dateLabel: shanghaiDayLabel(todayAnchor) }

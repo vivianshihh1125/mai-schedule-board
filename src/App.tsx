@@ -215,7 +215,7 @@ export default function App() {
         </main>
 
         <footer className="foot">
-          <span>营业参考 10:30–24:00</span>
+          <span>营业日 02:00 切日 · 排钟 10:30–24:00</span>
           <span>只读看板 · 账号仅服务端同步</span>
         </footer>
       </div>

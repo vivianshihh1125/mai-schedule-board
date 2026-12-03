@@ -5,6 +5,7 @@ import {
   formatMinutes,
   hourTicks,
   minutesOfDay,
+  shanghaiBusinessDateString,
   shanghaiDateString,
 } from '../lib/time'
 import { statusStyle, toDisplayStatus } from '../lib/status'
@@ -34,12 +35,24 @@ function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n))
 }
 
-/** Map a wall-clock onto the 10:30–24:00 track (next-day end → 24:00). */
-function minutesOnTrack(d: Date, role: 'start' | 'end', start?: Date) {
+/**
+ * Map a wall-clock onto the 10:30–24:00 track.
+ * Times after calendar midnight that still belong to `boardDate` (business day
+ * rolls at 02:00) sit at the end of the track.
+ */
+function minutesOnTrack(
+  d: Date,
+  role: 'start' | 'end',
+  start?: Date,
+  boardDate?: string,
+) {
   let m = minutesOfDay(d)
-  if (role === 'end' && start) {
+  const cal = shanghaiDateString(d)
+  if (boardDate && cal > boardDate) {
+    m = GANTT_CLOSE_MINUTES
+  } else if (role === 'end' && start) {
     const startDay = shanghaiDateString(start)
-    const endDay = shanghaiDateString(d)
+    const endDay = cal
     if (endDay > startDay || m < minutesOfDay(start)) {
       m = GANTT_CLOSE_MINUTES
     }
@@ -48,10 +61,10 @@ function minutesOnTrack(d: Date, role: 'start' | 'end', start?: Date) {
 }
 
 /** Map a time range onto the vertical track (numeric % of track). */
-function verticalRange(start: Date, end: Date): RangePct {
+function verticalRange(start: Date, end: Date, boardDate?: string): RangePct {
   const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
-  const s = minutesOnTrack(start, 'start')
-  const e = minutesOnTrack(end, 'end', start)
+  const s = minutesOnTrack(start, 'start', undefined, boardDate)
+  const e = minutesOnTrack(end, 'end', start, boardDate)
   const top = ((s - GANTT_OPEN_MINUTES) / span) * 100
   const height = Math.max(((e - s) / span) * 100, 1.4)
   return { top, height }
@@ -99,11 +112,11 @@ function AppointmentBar({
 }) {
   const display = toDisplayStatus(a.status)
   const colors = statusStyle(a.status)
-  const scheduledDay = shanghaiDateString(a.scheduledStartAt)
+  const scheduledDay = shanghaiBusinessDateString(a.scheduledStartAt)
   const arrivalDay = a.scheduledArrivalAt
-    ? shanghaiDateString(a.scheduledArrivalAt)
+    ? shanghaiBusinessDateString(a.scheduledArrivalAt)
     : null
-  // 明日预约但今日起钟：甘特只按实际起钟画在今日，避免预约时刻错落在今日轴上。
+  // 下一营业日预约但本营业日起钟：甘特只按实际起钟画，避免预约时刻错落在今日轴上。
   const crossDayEarly =
     Boolean(boardDate) &&
     Boolean(a.actualStartAt) &&
@@ -111,7 +124,7 @@ function AppointmentBar({
 
   const scheduled = crossDayEarly
     ? null
-    : verticalRange(a.scheduledStartAt, a.scheduledEndAt)
+    : verticalRange(a.scheduledStartAt, a.scheduledEndAt, boardDate)
   const actualEnd =
     a.actualEndAt ||
     (a.actualStartAt
@@ -125,7 +138,7 @@ function AppointmentBar({
       : undefined)
   const actual =
     a.actualStartAt && actualEnd
-      ? verticalRange(a.actualStartAt, actualEnd)
+      ? verticalRange(a.actualStartAt, actualEnd, boardDate)
       : null
 
   const layoutRanges = [
@@ -141,7 +154,7 @@ function AppointmentBar({
     !crossDayEarly &&
     a.scheduledArrivalAt &&
     (!boardDate ||
-      shanghaiDateString(a.scheduledArrivalAt) === boardDate)
+      shanghaiBusinessDateString(a.scheduledArrivalAt) === boardDate)
 
   const phone = a.customerPhoneMasked
   const statusText = a.statusLabel || display.label
@@ -200,7 +213,7 @@ function AppointmentBar({
         <div
           className="vbar-arrival"
           style={{
-            top: `${((verticalRange(a.scheduledArrivalAt, a.scheduledArrivalAt).top - hit.top) / hit.height) * 100}%`,
+            top: `${((verticalRange(a.scheduledArrivalAt, a.scheduledArrivalAt, boardDate).top - hit.top) / hit.height) * 100}%`,
           }}
           aria-hidden
         />

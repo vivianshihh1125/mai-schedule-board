@@ -1,5 +1,7 @@
 /** Lightweight mock cache when admin sync is unavailable. */
 
+const BUSINESS_DAY_ROLLOVER_HOUR = 2
+
 function shanghaiDateString(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -7,6 +9,13 @@ function shanghaiDateString(d = new Date()) {
     month: '2-digit',
     day: '2-digit',
   }).format(d)
+}
+
+function shanghaiBusinessDateString(d = new Date()) {
+  const shifted = new Date(
+    d.getTime() - BUSINESS_DAY_ROLLOVER_HOUR * 60 * 60 * 1000,
+  )
+  return shanghaiDateString(shifted)
 }
 
 function nextDay(dateStr) {
@@ -21,7 +30,7 @@ function iso(date, hm) {
 }
 
 export function buildMockCache() {
-  const today = shanghaiDateString()
+  const today = shanghaiBusinessDateString()
   const tomorrow = nextDay(today)
   const therapists = [
     { id: 'mock-1', name: '演示甲', storeId: 'luoxiu', workName: '1号养生师' },
