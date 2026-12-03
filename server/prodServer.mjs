@@ -10,17 +10,14 @@ import { createServer } from 'node:http'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { join, extname, dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { syncSchedule, readCache } from './adminClient.mjs'
-import { buildMockCache } from './mockCache.mjs'
 import {
-  clearSessionCookie,
-  isGateEnabled,
-  loadEnvFile,
-  mintSessionCookie,
-  readJsonBody,
-  readSession,
-  verifyPassword,
-} from './boardAuth.mjs'
+  handleAuthLogin,
+  handleAuthLogout,
+  handleAuthStatus,
+  handleRefresh,
+  handleSchedule,
+} from './webApi.mjs'
+import { isGateEnabled, loadEnvFile } from './boardAuth.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
@@ -49,93 +46,50 @@ function sendJson(res, status, body, headers = {}) {
   res.end(JSON.stringify(body))
 }
 
-async function resolveCache({ force = false } = {}) {
-  if (!force) {
-    const existing = readCache()
-    if (existing) return existing
+async function nodeReqToWebRequest(req, url) {
+  const host = req.headers.host || `127.0.0.1:${PORT}`
+  const headers = new Headers()
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (v == null) continue
+    headers.set(k, Array.isArray(v) ? v.join(', ') : String(v))
   }
-  try {
-    return await syncSchedule()
-  } catch (err) {
-    const existing = readCache()
-    if (existing) return existing
-    console.warn('[prod] sync failed, using mock:', err?.message || err)
-    return buildMockCache()
+  const init = { method: req.method || 'GET', headers }
+  if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    init.body = Buffer.concat(chunks)
   }
+  return new Request(`http://${host}${url}`, init)
 }
 
-function requireAuth(req, res) {
-  // Fail closed: unset BOARD_ACCESS_PASSWORD never authorizes schedule/refresh.
-  if (!isGateEnabled()) {
-    sendJson(res, 503, {
-      ok: false,
-      error: '访问密码未配置',
-      code: 'GATE_MISCONFIGURED',
-    })
-    return false
-  }
-  if (readSession(req).ok) return true
-  sendJson(res, 401, { ok: false, error: '未授权', code: 'UNAUTHORIZED' })
-  return false
+async function writeWebResponse(res, response) {
+  const headers = {}
+  response.headers.forEach((v, k) => {
+    headers[k] = v
+  })
+  const buf = Buffer.from(await response.arrayBuffer())
+  res.writeHead(response.status, headers)
+  res.end(buf)
 }
 
 async function handleApi(req, res, url) {
+  const request = await nodeReqToWebRequest(req, url)
+  let response
   if (url === '/api/auth/status' && req.method === 'GET') {
-    // Password gate is always required for schedule data (fail closed).
-    return sendJson(res, 200, {
-      ok: true,
-      required: true,
-      authenticated: readSession(req).ok,
-      configured: isGateEnabled(),
-    })
+    response = await handleAuthStatus(request)
+  } else if (url === '/api/auth/login' && req.method === 'POST') {
+    response = await handleAuthLogin(request)
+  } else if (url === '/api/auth/logout' && req.method === 'POST') {
+    response = await handleAuthLogout()
+  } else if (url === '/api/schedule' && req.method === 'GET') {
+    response = await handleSchedule(request)
+  } else if (url === '/api/refresh' && req.method === 'POST') {
+    response = await handleRefresh(request)
+  } else {
+    return false
   }
-  if (url === '/api/auth/login' && req.method === 'POST') {
-    const body = await readJsonBody(req)
-    if (!isGateEnabled()) {
-      return sendJson(res, 503, {
-        ok: false,
-        error: '访问密码未配置',
-        code: 'GATE_MISCONFIGURED',
-      })
-    }
-    if (!verifyPassword(body.password)) {
-      return sendJson(res, 401, { ok: false, error: '密码错误' })
-    }
-    const { header } = mintSessionCookie()
-    return sendJson(res, 200, { ok: true, authenticated: true }, { 'Set-Cookie': header })
-  }
-  if (url === '/api/auth/logout' && req.method === 'POST') {
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() })
-  }
-  if (url === '/api/schedule' && req.method === 'GET') {
-    if (!requireAuth(req, res)) return
-    const cache = await resolveCache()
-    return sendJson(res, 200, cache)
-  }
-  if (url === '/api/refresh' && req.method === 'POST') {
-    if (!requireAuth(req, res)) return
-    try {
-      const cache = await syncSchedule()
-      return sendJson(res, 200, {
-        ok: true,
-        syncedAt: cache.syncedAt,
-        appointmentCount: cache.appointments.length,
-        therapistCount: cache.therapists.length,
-        cache,
-      })
-    } catch (err) {
-      const fallback = readCache() || buildMockCache()
-      return sendJson(res, 200, {
-        ok: true,
-        warning: String(err?.message || err),
-        syncedAt: fallback.syncedAt,
-        appointmentCount: fallback.appointments.length,
-        therapistCount: fallback.therapists.length,
-        cache: fallback,
-      })
-    }
-  }
-  return false
+  await writeWebResponse(res, response)
+  return true
 }
 
 function serveStatic(req, res, urlPath) {

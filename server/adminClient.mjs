@@ -258,12 +258,32 @@ function mapRows(rows) {
         ) ||
         toIsoShanghai(p.clock_date || row.make_date, p.start_time) ||
         toIsoShanghai(row.make_date, row.make_time)
-      const scheduledEnd =
+      let scheduledEnd =
         normalizeDateTime(
           p.clock_end_date && p.over_time
             ? `${p.clock_end_date} ${p.over_time}`
             : null,
         ) || toIsoShanghai(p.clock_end_date || p.over_date || p.clock_date, p.over_time)
+      // If admin left over_time empty, keep the row with a 60-minute default window
+      // instead of dropping the appointment entirely (was a common silent drop).
+      if (scheduledStart && !scheduledEnd) {
+        const startMs = Date.parse(scheduledStart)
+        if (Number.isFinite(startMs)) {
+          const d = new Date(startMs + 60 * 60 * 1000)
+          const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Shanghai',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23',
+          }).formatToParts(d)
+          const get = (t) => parts.find((p) => p.type === t)?.value || '00'
+          scheduledEnd = `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}+08:00`
+        }
+      }
       if (!scheduledStart || !scheduledEnd) continue
 
       const status = Number(p.order_do_status)

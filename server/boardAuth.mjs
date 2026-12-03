@@ -101,15 +101,28 @@ export function clearSessionCookie() {
   return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`
 }
 
+function headerCookie(req) {
+  // Web Request (Headers) or Node IncomingMessage (plain object)
+  const h = req?.headers
+  if (!h) return ''
+  if (typeof h.get === 'function') return h.get('cookie') || ''
+  const raw = h.cookie
+  return Array.isArray(raw) ? raw.join('; ') : raw || ''
+}
+
 function parseCookies(req) {
-  const raw = req.headers?.cookie || ''
+  const raw = headerCookie(req)
   const out = {}
   for (const part of raw.split(';')) {
     const i = part.indexOf('=')
     if (i < 0) continue
     const k = part.slice(0, i).trim()
     const v = part.slice(i + 1).trim()
-    out[k] = decodeURIComponent(v)
+    try {
+      out[k] = decodeURIComponent(v)
+    } catch {
+      out[k] = v
+    }
   }
   return out
 }

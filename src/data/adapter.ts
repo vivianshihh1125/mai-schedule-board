@@ -133,8 +133,18 @@ export async function loadScheduleWithFallback(
     return await httpAdapter.loadSchedule(params)
   } catch (err) {
     if (err instanceof AuthRequiredError) throw err
-    console.warn('[schedule] API unavailable, using mock:', err)
-    const snap = await mockAdapter.loadSchedule(params)
-    return { ...snap, source: 'mock' }
+    // Never silently show mock appointments on the real board — that hides live orders.
+    // Mock is only for explicit local demos via ?mock=1.
+    const wantMock =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('mock') === '1'
+    if (wantMock) {
+      console.warn('[schedule] API unavailable, using mock (?mock=1):', err)
+      const snap = await mockAdapter.loadSchedule(params)
+      return { ...snap, source: 'mock' }
+    }
+    throw err instanceof Error
+      ? err
+      : new Error(String(err || '排钟接口不可用'))
   }
 }

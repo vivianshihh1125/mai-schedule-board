@@ -13,7 +13,7 @@ npm install
 npm run sync                 # 从 FastAdmin 拉今日+明日并缓存
 npm run dev                  # http://127.0.0.1:5173
 # 生产 / publish-app：
-npm run build && npm start   # Node 托管 dist + /api/*
+npm run build && npm start   # Next.js serves UI + /api/*   # Node 托管 dist + /api/*
 ```
 
 ### 环境变量（全部服务端）
