@@ -641,6 +641,26 @@
   text-overflow: ellipsis;
 }
 
+.vbar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.35rem;
+  font-size: 0.58rem;
+  opacity: 0.98;
+}
+
+.vbar-meta em {
+  font-style: normal;
+  font-weight: 650;
+  padding: 0.05rem 0.28rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.22);
+  border: 1px solid rgb(255 255 255 / 0.28);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (max-width: 720px) {
   .main {
     padding-left: 0.65rem;
@@ -649,10 +669,6 @@
 
   .vline {
     width: 100px;
-  }
-
-  .vbar-label span:nth-child(3) {
-    display: none;
   }
 }
 

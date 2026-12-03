@@ -291,6 +291,96 @@ function normalizeDateTime(value, fallbackDate) {
   return undefined
 }
 
+const CHANNEL_HINT =
+  /点评|大众点评|抖音|小程序|美团|高德|快手|视频号|企微|微信|电话|线下|到店|霸王餐|口碑|饿了么|支付宝|其他/
+
+function pickString(...vals) {
+  for (const v of vals) {
+    if (v == null) continue
+    if (typeof v === 'string') {
+      const t = v.trim()
+      if (t) return t
+    }
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+    if (typeof v === 'object') {
+      const nested = pickString(
+        v.name,
+        v.title,
+        v.text,
+        v.label,
+        v.value,
+        v.platform_name,
+        v.channel_name,
+      )
+      if (nested) return nested
+    }
+  }
+  return undefined
+}
+
+/** Best-effort channel/source label from FastAdmin order / project row. */
+function extractChannel(row, project) {
+  const known = pickString(
+    row.platform_text,
+    row.from_text,
+    row.source_text,
+    row.channel_text,
+    row.order_platform_text,
+    row.come_from_text,
+    row.sale_channel_text,
+    row.type_text,
+    row.order_type_text,
+    row.platform_name,
+    row.channel_name,
+    row.from_name,
+    row.platform,
+    row.channel,
+    row.source,
+    row.from,
+    row.come_from,
+    row.order_from,
+    row.book_from,
+    row.sale_channel,
+    row.order_platform,
+    project?.platform_text,
+    project?.from_text,
+    project?.channel_text,
+    project?.platform,
+    project?.channel,
+    project?.source,
+  )
+  if (known && (CHANNEL_HINT.test(known) || known.length <= 12)) return known
+
+  for (const obj of [row, project, row.store, row.user].filter(Boolean)) {
+    for (const [k, v] of Object.entries(obj)) {
+      if (/status|time|date|phone|mobile|sn$|_id$|^id$/i.test(k)) continue
+      if (typeof v === 'string' && CHANNEL_HINT.test(v)) return v.trim()
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const n = pickString(v.name, v.title, v.text, v.label)
+        if (n && CHANNEL_HINT.test(n)) return n
+      }
+    }
+  }
+  return known || undefined
+}
+
+function fieldProbe(rows) {
+  const row = rows.find((r) => r && typeof r === 'object')
+  if (!row) return null
+  const project = Array.isArray(row.orderproject) ? row.orderproject[0] : null
+  const channelSamples = []
+  for (const r of rows.slice(0, 12)) {
+    const p = Array.isArray(r.orderproject) ? r.orderproject[0] : null
+    const ch = extractChannel(r, p)
+    if (ch) channelSamples.push(ch)
+  }
+  return {
+    orderKeys: Object.keys(row).slice(0, 80),
+    projectKeys: project ? Object.keys(project).slice(0, 80) : [],
+    channelSamples: [...new Set(channelSamples)].slice(0, 12),
+  }
+}
+
 function mapRows(rows) {
   const therapists = new Map()
   const appointments = []
@@ -299,8 +389,6 @@ function mapRows(rows) {
     const adminStoreId = Number(row.store_id)
     const store = STORE_MAP.find((s) => s.adminId === adminStoreId)
     if (!store) continue
-    const storeName =
-      row.store?.store_name || row.store?.name || store.name
     const projects = row.orderproject || []
     for (const p of projects) {
       const eid = String(p.eid ?? '')
@@ -345,7 +433,7 @@ function mapRows(rows) {
             second: '2-digit',
             hourCycle: 'h23',
           }).formatToParts(d)
-          const get = (t) => parts.find((p) => p.type === t)?.value || '00'
+          const get = (t) => parts.find((part) => part.type === t)?.value || '00'
           scheduledEnd = `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}+08:00`
         }
       }
@@ -369,6 +457,7 @@ function mapRows(rows) {
         actualEndAt: normalizeDateTime(p.actual_clock_end),
         customerNickname: row.ta_real_name || row.user_name || undefined,
         customerPhoneMasked: maskPhone(row.ta_phone || row.mobile),
+        channel: extractChannel(row, p),
         status,
         statusLabel: STATUS_LABELS[status] ?? `状态${status}`,
       })
@@ -380,6 +469,7 @@ function mapRows(rows) {
       a.name.localeCompare(b.name, 'zh-CN'),
     ),
     appointments,
+    fieldProbe: fieldProbe(rows),
   }
 }
 
@@ -482,6 +572,7 @@ export async function syncSchedule({ forceLogin = false } = {}) {
       rawFetched: data.rows.length,
       appointmentCount: mapped.appointments.length,
       cacheDir: CACHE_DIR,
+      fieldProbe: mapped.fieldProbe,
     },
   }
 

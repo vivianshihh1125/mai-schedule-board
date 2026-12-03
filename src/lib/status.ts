@@ -1,7 +1,7 @@
 import { ORDER_DO_STATUS_LABELS } from '../types'
 
 /** Raw statuses hidden from the board entirely. */
-export const HIDDEN_STATUSES = new Set([-1, 4, 5, 9]) // 待支付 / 退款中 / 已退款 / 已关闭
+export const HIDDEN_STATUSES = new Set([-1, 4, 5, 8, 9]) // 待支付 / 退款中 / 已退款 / 已取消 / 已关闭
 
 /** Merge into a single display bucket「已完成」. */
 export const COMPLETED_BUCKET = new Set([3, 6, 7]) // 已完成 / 待评价 / 已评价
@@ -87,7 +87,6 @@ export const LEGEND_DISPLAY: DisplayStatusKey[] = [
   'waiting_start',
   'in_service',
   'completed',
-  'cancelled',
   'hanging',
   'complaint_open',
   'complaint_done',

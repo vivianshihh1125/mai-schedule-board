@@ -6,21 +6,21 @@ export const STORES: Store[] = [
     id: 'luoxiu',
     adminId: 261,
     name: '罗秀创邑店',
-    openHour: 10,
-    closeHour: 23,
+    openHour: 10.5,
+    closeHour: 24,
   },
   {
     id: 'huali',
     adminId: 279,
     name: '华理美乐源',
-    openHour: 10,
-    closeHour: 23,
+    openHour: 10.5,
+    closeHour: 24,
   },
 ]
 
-/** Default Gantt window — shops run ~10:30–22:30. */
+/** Default Gantt window — 10:30 → 24:00 (midnight). */
 export const GANTT_OPEN_MINUTES = 10 * 60 + 30
-export const GANTT_CLOSE_MINUTES = 22 * 60 + 30
+export const GANTT_CLOSE_MINUTES = 24 * 60
 
 export const STORE_BY_ADMIN_ID = new Map(STORES.map((s) => [s.adminId, s]))
 export const STORE_BY_ID = new Map(STORES.map((s) => [s.id, s]))

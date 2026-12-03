@@ -19,6 +19,7 @@
  * - clock_end_date + over_time      → 预约/排钟结束
  * - actual_clock_start / actual_clock_end → 实际起钟 / 下钟
  * - order_do_status                 → 项目订单状态（见 OrderDoStatus）
+ * - platform / from / channel / *_text → 下单渠道（点评、抖音、小程序等）
  */
 
 export type DayKey = 'today' | 'tomorrow'
@@ -94,6 +95,8 @@ export interface Appointment {
   actualEndAt?: Date
   customerNickname?: string
   customerPhoneMasked?: string
+  /** 下单渠道，如 点评 / 抖音 / 小程序 */
+  channel?: string
   status: number
   statusLabel: string
 }
@@ -141,6 +144,7 @@ export interface CachedAppointment {
   actualEndAt?: string
   customerNickname?: string
   customerPhoneMasked?: string
+  channel?: string
   status: number
   statusLabel: string
 }

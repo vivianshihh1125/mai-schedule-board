@@ -5,6 +5,7 @@ import {
   formatMinutes,
   hourTicks,
   minutesOfDay,
+  shanghaiDateString,
 } from '../lib/time'
 import { statusStyle, toDisplayStatus } from '../lib/status'
 
@@ -23,11 +24,24 @@ function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n))
 }
 
+/** Map a wall-clock onto the 10:30–24:00 track (next-day end → 24:00). */
+function minutesOnTrack(d: Date, role: 'start' | 'end', start?: Date) {
+  let m = minutesOfDay(d)
+  if (role === 'end' && start) {
+    const startDay = shanghaiDateString(start)
+    const endDay = shanghaiDateString(d)
+    if (endDay > startDay || m < minutesOfDay(start)) {
+      m = GANTT_CLOSE_MINUTES
+    }
+  }
+  return clamp(m, GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
+}
+
 /** Map a time range onto the vertical track (top → earlier). */
 function verticalRange(start: Date, end: Date) {
   const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
-  const s = clamp(minutesOfDay(start), GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
-  const e = clamp(minutesOfDay(end), GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
+  const s = minutesOnTrack(start, 'start')
+  const e = minutesOnTrack(end, 'end', start)
   const top = ((s - GANTT_OPEN_MINUTES) / span) * 100
   const height = Math.max(((e - s) / span) * 100, 1.4)
   return { top: `${top}%`, height: `${height}%` }
@@ -87,8 +101,12 @@ function TherapistLane({
               : null
 
           const phone = a.customerPhoneMasked
+          const statusText = a.statusLabel || display.label
+          const channelText = a.channel || undefined
           const title = [
             a.serviceName,
+            channelText ? `渠道 ${channelText}` : null,
+            `状态 ${statusText}`,
             `预约 ${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`,
             a.scheduledArrivalAt
               ? `到店预约 ${formatClock(a.scheduledArrivalAt)}`
@@ -97,10 +115,24 @@ function TherapistLane({
               ? `实际 ${formatClock(a.actualStartAt)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '（未下钟）'}`
               : '尚未起钟',
             phone ? `客户 ${phone}` : null,
-            display.label,
           ]
             .filter(Boolean)
             .join('\n')
+
+          const label = (
+            <span className="vbar-label">
+              <strong>{a.serviceName}</strong>
+              <span>
+                {a.actualStartAt
+                  ? `${formatClock(a.actualStartAt!)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '·进行中'}`
+                  : `${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`}
+              </span>
+              <span className="vbar-meta">
+                {channelText ? <em>{channelText}</em> : null}
+                <em>{statusText}</em>
+              </span>
+            </span>
+          )
 
           return (
             <div key={a.id} className="vbar-group" title={title}>
@@ -122,14 +154,7 @@ function TherapistLane({
                     color: colors.fg,
                   }}
                 >
-                  <span className="vbar-label">
-                    <strong>{a.serviceName}</strong>
-                    <span>
-                      {formatClock(a.actualStartAt!)}
-                      {a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '·进行中'}
-                    </span>
-                    <span>{display.label}</span>
-                  </span>
+                  {label}
                 </div>
               ) : (
                 <div
@@ -141,14 +166,7 @@ function TherapistLane({
                     color: colors.fg,
                   }}
                 >
-                  <span className="vbar-label">
-                    <strong>{a.serviceName}</strong>
-                    <span>
-                      {formatClock(a.scheduledStartAt)}–
-                      {formatClock(a.scheduledEndAt)}
-                    </span>
-                    <span>{display.label}</span>
-                  </span>
+                  {label}
                 </div>
               )}
             </div>
