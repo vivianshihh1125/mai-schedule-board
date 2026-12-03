@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { VerticalBoard } from './components/VerticalBoard'
+import { GanttBoard } from './components/GanttBoard'
 import { Legend } from './components/Legend'
 import { loadScheduleWithFallback } from './data/adapter'
 import { STORES } from './data/stores'
@@ -150,7 +150,7 @@ export default function App() {
               {loading ? '正在拉取排钟…' : '该日暂无可见预约'}
             </div>
           ) : (
-            <VerticalBoard
+            <GanttBoard
               therapists={visible.therapists}
               appointments={visible.appointments}
             />

@@ -6,7 +6,7 @@ Overrides `MASTER.md` for the ops board.
 - **Background:** pure white `#FFFFFF` (not sky-tinted `#F0F9FF`)
 - **Accent:** blue system only — **no green** (ignore MASTER accent `#16A34A`)
 - **Primary:** `#2563EB` / deep `#1D4ED8`
-- **Layout:** vertical therapist stacks (not horizontal Gantt)
+- **Layout:** real Gantt — Y therapists / X time; mobile = horizontal scroll + sticky names
 - **Store:** single-select dropdown
 - **Day:** Today / Tomorrow tabs only (no side-by-side)
 - **Typography:** Noto Sans SC (Chinese UI) — not Inter/Outfit alone

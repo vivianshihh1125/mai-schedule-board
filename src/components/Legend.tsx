@@ -12,11 +12,15 @@ export function Legend() {
         <div className="legend-items">
           <span className="legend-item">
             <span className="swatch swatch-sched" aria-hidden />
-            预约排钟
+            预约排钟（描边）
           </span>
           <span className="legend-item">
             <span className="swatch swatch-actual" aria-hidden />
-            实际起/下钟
+            实际起/下钟（填充）
+          </span>
+          <span className="legend-item">
+            <span className="swatch swatch-arrival" aria-hidden />
+            预约到店
           </span>
         </div>
       </div>
