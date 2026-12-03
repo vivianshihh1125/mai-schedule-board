@@ -13,12 +13,19 @@ import { statusStyle, toDisplayStatus } from '../lib/status'
 const TRACK_HEIGHT = 720
 const LANE_MIN_WIDTH = 112
 const TIME_COL_WIDTH = 52
+/** Minimum tap target (~44px) as % of the track. */
+const MIN_HIT_PCT = (44 / TRACK_HEIGHT) * 100
 
 interface Props {
   therapists: Therapist[]
   appointments: Appointment[]
   now?: Date
   onSelectAppointment?: (appointment: Appointment) => void
+}
+
+interface RangePct {
+  top: number
+  height: number
 }
 
 function clamp(n: number, min: number, max: number) {
@@ -38,21 +45,164 @@ function minutesOnTrack(d: Date, role: 'start' | 'end', start?: Date) {
   return clamp(m, GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
 }
 
-/** Map a time range onto the vertical track (top → earlier). */
-function verticalRange(start: Date, end: Date) {
+/** Map a time range onto the vertical track (numeric % of track). */
+function verticalRange(start: Date, end: Date): RangePct {
   const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
   const s = minutesOnTrack(start, 'start')
   const e = minutesOnTrack(end, 'end', start)
   const top = ((s - GANTT_OPEN_MINUTES) / span) * 100
   const height = Math.max(((e - s) / span) * 100, 1.4)
-  return { top: `${top}%`, height: `${height}%` }
+  return { top, height }
 }
 
-function verticalMarker(at: Date) {
-  const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
-  const m = clamp(minutesOfDay(at), GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
-  const top = ((m - GANTT_OPEN_MINUTES) / span) * 100
-  return { top: `${top}%` }
+function toStyle(r: RangePct): { top: string; height: string } {
+  return { top: `${r.top}%`, height: `${r.height}%` }
+}
+
+/** Rebase a track-relative range into a parent hit-box’s local coordinates. */
+function relativeTo(parent: RangePct, child: RangePct): RangePct {
+  const height = Math.max((child.height / parent.height) * 100, 2)
+  return {
+    top: ((child.top - parent.top) / parent.height) * 100,
+    height,
+  }
+}
+
+function unionRanges(...ranges: RangePct[]): RangePct {
+  const top = Math.min(...ranges.map((r) => r.top))
+  const bottom = Math.max(...ranges.map((r) => r.top + r.height))
+  return { top, height: Math.max(bottom - top, 1.4) }
+}
+
+/** Expand short bars so phones can tap them; keep within the track. */
+function ensureMinHit(r: RangePct): RangePct {
+  if (r.height >= MIN_HIT_PCT) return r
+  const height = MIN_HIT_PCT
+  let top = r.top - (height - r.height) / 2
+  if (top < 0) top = 0
+  if (top + height > 100) top = Math.max(0, 100 - height)
+  return { top, height }
+}
+
+function AppointmentBar({
+  appointment: a,
+  zIndex,
+  onSelect,
+}: {
+  appointment: Appointment
+  zIndex: number
+  onSelect?: (appointment: Appointment) => void
+}) {
+  const display = toDisplayStatus(a.status)
+  const colors = statusStyle(a.status)
+  const scheduled = verticalRange(a.scheduledStartAt, a.scheduledEndAt)
+  const actualEnd =
+    a.actualEndAt ||
+    (a.actualStartAt
+      ? new Date(
+          a.actualStartAt.getTime() +
+            Math.max(
+              15 * 60_000,
+              a.scheduledEndAt.getTime() - a.scheduledStartAt.getTime(),
+            ),
+        )
+      : undefined)
+  const actual =
+    a.actualStartAt && actualEnd
+      ? verticalRange(a.actualStartAt, actualEnd)
+      : null
+
+  const hit = ensureMinHit(unionRanges(scheduled, ...(actual ? [actual] : [])))
+  const localScheduled = relativeTo(hit, scheduled)
+  const localActual = actual ? relativeTo(hit, actual) : null
+
+  const phone = a.customerPhoneMasked
+  const statusText = a.statusLabel || display.label
+  const channelText = a.channel || undefined
+  const title = [
+    a.serviceName,
+    channelText ? `渠道 ${channelText}` : null,
+    `状态 ${statusText}`,
+    `预约 ${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`,
+    a.scheduledArrivalAt
+      ? `到店预约 ${formatClock(a.scheduledArrivalAt)}`
+      : null,
+    a.actualStartAt
+      ? `实际 ${formatClock(a.actualStartAt)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '（未下钟）'}`
+      : '尚未起钟',
+    phone ? `客户 ${phone}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const label = (
+    <span className="vbar-label">
+      <strong>{a.serviceName}</strong>
+      <span>
+        {a.actualStartAt
+          ? `${formatClock(a.actualStartAt)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '·进行中'}`
+          : `${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`}
+      </span>
+      <span className="vbar-meta">
+        {channelText ? <em>{channelText}</em> : null}
+        <em>{statusText}</em>
+      </span>
+    </span>
+  )
+
+  return (
+    <button
+      type="button"
+      className="vbar-group"
+      style={{ ...toStyle(hit), zIndex }}
+      title={title}
+      aria-label={`${a.serviceName}，${statusText}`}
+      onClick={(e) => {
+        e.stopPropagation()
+        onSelect?.(a)
+      }}
+    >
+      <div
+        className="vbar vbar-scheduled"
+        style={toStyle(localScheduled)}
+        aria-hidden
+      />
+      {a.scheduledArrivalAt ? (
+        <div
+          className="vbar-arrival"
+          style={{
+            top: `${((verticalRange(a.scheduledArrivalAt, a.scheduledArrivalAt).top - hit.top) / hit.height) * 100}%`,
+          }}
+          aria-hidden
+        />
+      ) : null}
+      {localActual ? (
+        <div
+          className={`vbar vbar-actual${a.actualEndAt ? '' : ' vbar-open'}`}
+          style={{
+            ...toStyle(localActual),
+            background: colors.bg,
+            borderColor: colors.border,
+            color: colors.fg,
+          }}
+        >
+          {label}
+        </div>
+      ) : (
+        <div
+          className="vbar vbar-planned-fill"
+          style={{
+            ...toStyle(localScheduled),
+            background: colors.bg,
+            borderColor: colors.border,
+            color: colors.fg,
+          }}
+        >
+          {label}
+        </div>
+      )}
+    </button>
+  )
 }
 
 function TherapistLane({
@@ -83,105 +233,14 @@ function TherapistLane({
           />
         ))}
 
-        {items.map((a) => {
-          const display = toDisplayStatus(a.status)
-          const colors = statusStyle(a.status)
-          const scheduled = verticalRange(a.scheduledStartAt, a.scheduledEndAt)
-          const actualEnd =
-            a.actualEndAt ||
-            (a.actualStartAt
-              ? new Date(
-                  a.actualStartAt.getTime() +
-                    Math.max(
-                      15 * 60_000,
-                      a.scheduledEndAt.getTime() - a.scheduledStartAt.getTime(),
-                    ),
-                )
-              : undefined)
-          const actual =
-            a.actualStartAt && actualEnd
-              ? verticalRange(a.actualStartAt, actualEnd)
-              : null
-
-          const phone = a.customerPhoneMasked
-          const statusText = a.statusLabel || display.label
-          const channelText = a.channel || undefined
-          const title = [
-            a.serviceName,
-            channelText ? `渠道 ${channelText}` : null,
-            `状态 ${statusText}`,
-            `预约 ${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`,
-            a.scheduledArrivalAt
-              ? `到店预约 ${formatClock(a.scheduledArrivalAt)}`
-              : null,
-            a.actualStartAt
-              ? `实际 ${formatClock(a.actualStartAt)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '（未下钟）'}`
-              : '尚未起钟',
-            phone ? `客户 ${phone}` : null,
-          ]
-            .filter(Boolean)
-            .join('\n')
-
-          const label = (
-            <span className="vbar-label">
-              <strong>{a.serviceName}</strong>
-              <span>
-                {a.actualStartAt
-                  ? `${formatClock(a.actualStartAt!)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '·进行中'}`
-                  : `${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`}
-              </span>
-              <span className="vbar-meta">
-                {channelText ? <em>{channelText}</em> : null}
-                <em>{statusText}</em>
-              </span>
-            </span>
-          )
-
-          return (
-            <button
-              key={a.id}
-              type="button"
-              className="vbar-group"
-              title={title}
-              aria-label={`${a.serviceName}，${statusText}`}
-              onClick={() => onSelectAppointment?.(a)}
-            >
-              <div className="vbar vbar-scheduled" style={scheduled} aria-hidden />
-              {a.scheduledArrivalAt ? (
-                <div
-                  className="vbar-arrival"
-                  style={verticalMarker(a.scheduledArrivalAt)}
-                  aria-hidden
-                />
-              ) : null}
-              {actual ? (
-                <div
-                  className={`vbar vbar-actual${a.actualEndAt ? '' : ' vbar-open'}`}
-                  style={{
-                    ...actual,
-                    background: colors.bg,
-                    borderColor: colors.border,
-                    color: colors.fg,
-                  }}
-                >
-                  {label}
-                </div>
-              ) : (
-                <div
-                  className="vbar vbar-planned-fill"
-                  style={{
-                    ...scheduled,
-                    background: colors.bg,
-                    borderColor: colors.border,
-                    color: colors.fg,
-                  }}
-                >
-                  {label}
-                </div>
-              )}
-            </button>
-          )
-        })}
+        {items.map((a, index) => (
+          <AppointmentBar
+            key={a.id}
+            appointment={a}
+            zIndex={10 + index}
+            onSelect={onSelectAppointment}
+          />
+        ))}
       </div>
     </div>
   )
@@ -250,7 +309,9 @@ export function GanttBoard({
             {showNow ? (
               <span
                 className="vnow-line vnow-across"
-                style={{ top: `calc(2.6rem + ${TRACK_HEIGHT}px * ${nowTop / 100})` }}
+                style={{
+                  top: `calc(2.6rem + ${TRACK_HEIGHT}px * ${nowTop / 100})`,
+                }}
               />
             ) : null}
             {lanes.map((t) => (

@@ -561,10 +561,8 @@
 
 .vbar-group {
   position: absolute;
-  left: 0.28rem;
-  right: 0.28rem;
-  top: 0;
-  bottom: 0;
+  left: 0.2rem;
+  right: 0.2rem;
   margin: 0;
   padding: 0;
   border: 0;
@@ -575,13 +573,23 @@
   font: inherit;
   color: inherit;
   text-align: left;
-  z-index: 2;
+  /* Hit target is sized to the bar (inline top/height); not the whole lane. */
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .vbar-group:focus-visible {
   outline: 2px solid var(--primary, #2563eb);
   outline-offset: 2px;
   border-radius: 8px;
+}
+
+.vbar-group:active .vbar-planned-fill,
+.vbar-group:active .vbar-actual {
+  filter: brightness(0.96);
 }
 
 .vbar {
@@ -593,6 +601,8 @@
   overflow: hidden;
   box-sizing: border-box;
   padding: 0.25rem 0.3rem;
+  /* Clicks go to the parent button — avoid nested hit-testing quirks. */
+  pointer-events: none;
 }
 
 .vbar-scheduled {
@@ -625,6 +635,7 @@
   background: #f59e0b;
   border-radius: 1px;
   z-index: 3;
+  pointer-events: none;
 }
 
 .vbar-label {
