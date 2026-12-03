@@ -8,7 +8,7 @@
 
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, statSync } from 'node:fs'
-import { join, extname, dirname } from 'node:path'
+import { join, extname, dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { syncSchedule, readCache } from './adminClient.mjs'
 import { buildMockCache } from './mockCache.mjs'
@@ -125,11 +125,35 @@ async function handleApi(req, res, url) {
 }
 
 function serveStatic(req, res, urlPath) {
-  let rel = urlPath === '/' ? '/index.html' : urlPath
-  // SPA fallback
-  let file = join(DIST, rel)
+  let decoded
+  try {
+    decoded = decodeURIComponent(urlPath)
+  } catch {
+    res.writeHead(400)
+    res.end('Bad path')
+    return
+  }
+  // Reject null bytes and ".." segments before joining (path traversal).
+  if (decoded.includes('\0') || decoded.split('/').includes('..')) {
+    res.writeHead(400)
+    res.end('Bad path')
+    return
+  }
+
+  const distRoot = resolve(DIST)
+  const rel = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '')
+  let file = resolve(distRoot, rel)
+
+  // Resolved path must stay inside dist/ (handles absolute / encoded escapes).
+  if (file !== distRoot && !file.startsWith(distRoot + sep)) {
+    res.writeHead(403)
+    res.end('Forbidden')
+    return
+  }
+
+  // SPA fallback — only to a file that is still under dist/
   if (!existsSync(file) || !statSync(file).isFile()) {
-    file = join(DIST, 'index.html')
+    file = join(distRoot, 'index.html')
   }
   if (!existsSync(file)) {
     res.writeHead(404)
