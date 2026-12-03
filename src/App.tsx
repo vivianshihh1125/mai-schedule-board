@@ -1,45 +1,30 @@
-import { useEffect, useState } from 'react'
-import { GanttBoard } from './components/GanttBoard'
+import { useEffect, useMemo, useState } from 'react'
+import { VerticalBoard } from './components/VerticalBoard'
 import { Legend } from './components/Legend'
 import { loadScheduleWithFallback } from './data/adapter'
 import { STORES } from './data/stores'
 import type { DayKey, ScheduleSnapshot } from './types'
 import { formatUpdatedAt } from './lib/time'
+import { isVisibleStatus } from './lib/status'
 import './App.css'
 
 export default function App() {
   const [day, setDay] = useState<DayKey>('today')
-  const [storeIds, setStoreIds] = useState<string[]>(STORES.map((s) => s.id))
+  const [storeId, setStoreId] = useState<string>(STORES[0]?.id ?? 'luoxiu')
   const [snap, setSnap] = useState<ScheduleSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [sideBySide, setSideBySide] = useState(false)
-  const [tomorrowSnap, setTomorrowSnap] = useState<ScheduleSnapshot | null>(null)
 
   async function load(opts?: { refresh?: boolean }) {
     setLoading(true)
     setError(null)
     try {
-      if (sideBySide) {
-        const [today, tomorrow] = await Promise.all([
-          loadScheduleWithFallback({
-            day: 'today',
-            storeIds,
-            refresh: opts?.refresh,
-          }),
-          loadScheduleWithFallback({ day: 'tomorrow', storeIds }),
-        ])
-        setSnap(today)
-        setTomorrowSnap(tomorrow)
-      } else {
-        const next = await loadScheduleWithFallback({
-          day,
-          storeIds,
-          refresh: opts?.refresh,
-        })
-        setSnap(next)
-        setTomorrowSnap(null)
-      }
+      const next = await loadScheduleWithFallback({
+        day,
+        storeIds: [storeId],
+        refresh: opts?.refresh,
+      })
+      setSnap(next)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -50,17 +35,20 @@ export default function App() {
   useEffect(() => {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, storeIds.join(','), sideBySide])
+  }, [day, storeId])
 
-  function toggleStore(id: string) {
-    setStoreIds((prev) => {
-      if (prev.includes(id)) {
-        if (prev.length === 1) return prev
-        return prev.filter((x) => x !== id)
-      }
-      return [...prev, id]
-    })
-  }
+  const visible = useMemo(() => {
+    if (!snap) return null
+    const appointments = snap.appointments.filter((a) =>
+      isVisibleStatus(a.status),
+    )
+    const ids = new Set(appointments.map((a) => a.therapistId))
+    let therapists = snap.therapists.filter((t) => ids.has(t.id))
+    if (therapists.length === 0) {
+      therapists = snap.therapists
+    }
+    return { ...snap, appointments, therapists }
+  }, [snap])
 
   const sourceLabel =
     snap?.source === 'api' || snap?.source === 'cache'
@@ -69,144 +57,113 @@ export default function App() {
         ? '演示数据'
         : ''
 
+  const storeName = STORES.find((s) => s.id === storeId)?.name ?? ''
+
   return (
     <div className="app">
-      <header className="top">
-        <div className="brand-block">
-          <p className="brand">麦悠悠</p>
-          <h1 className="title">养生师排钟看板</h1>
-          <p className="subtitle">今日 / 明日 · 罗秀创邑店 · 华理美乐源</p>
+      <header className="sticky-bar">
+        <div className="brand-row">
+          <div className="brand-block">
+            <p className="brand">麦悠悠</p>
+            <h1 className="title">养生师排钟看板</h1>
+          </div>
+          <button
+            type="button"
+            className="btn-refresh"
+            disabled={loading}
+            onClick={() => void load({ refresh: true })}
+          >
+            {loading ? '加载中' : '刷新'}
+          </button>
         </div>
 
-        <div className="controls">
-          <div className="control-group" role="group" aria-label="门店">
-            {STORES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className={`chip${storeIds.includes(s.id) ? ' active' : ''}`}
-                onClick={() => toggleStore(s.id)}
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
+        <div className="filters">
+          <label className="field">
+            <span className="field-label">门店</span>
+            <select
+              className="store-select"
+              value={storeId}
+              onChange={(e) => setStoreId(e.target.value)}
+              aria-label="选择门店"
+            >
+              {STORES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
 
-          <div className="control-group" role="group" aria-label="日期">
+          <div className="day-tabs" role="tablist" aria-label="日期">
             <button
               type="button"
-              className={`chip${!sideBySide && day === 'today' ? ' active' : ''}`}
-              onClick={() => {
-                setSideBySide(false)
-                setDay('today')
-              }}
+              role="tab"
+              aria-selected={day === 'today'}
+              className={`tab${day === 'today' ? ' active' : ''}`}
+              onClick={() => setDay('today')}
             >
               今日
             </button>
             <button
               type="button"
-              className={`chip${!sideBySide && day === 'tomorrow' ? ' active' : ''}`}
-              onClick={() => {
-                setSideBySide(false)
-                setDay('tomorrow')
-              }}
+              role="tab"
+              aria-selected={day === 'tomorrow'}
+              className={`tab${day === 'tomorrow' ? ' active' : ''}`}
+              onClick={() => setDay('tomorrow')}
             >
               明日
             </button>
-            <button
-              type="button"
-              className={`chip${sideBySide ? ' active' : ''}`}
-              onClick={() => setSideBySide(true)}
-            >
-              并排
-            </button>
-          </div>
-
-          <div className="refresh-block">
-            <button
-              type="button"
-              className="btn-refresh"
-              disabled={loading}
-              onClick={() => void load({ refresh: true })}
-            >
-              {loading ? '加载中…' : '刷新'}
-            </button>
-            <span className="updated">
-              {snap
-                ? `更新于 ${formatUpdatedAt(snap.loadedAt)} · ${sourceLabel}`
-                : '尚未加载'}
-            </span>
           </div>
         </div>
+
+        <p className="updated">
+          {storeName}
+          {visible ? ` · ${visible.dateLabel}` : ''}
+          {snap
+            ? ` · 更新于 ${formatUpdatedAt(snap.loadedAt)} · ${sourceLabel}`
+            : ' · 尚未加载'}
+        </p>
       </header>
 
       <Legend />
 
       {error ? <div className="banner error">{error}</div> : null}
 
-      <main className={`boards${sideBySide ? ' side-by-side' : ''}`}>
-        {sideBySide ? (
-          <>
-            <BoardPanel
-              heading={`今日 · ${snap?.dateLabel ?? ''}`}
-              snap={snap}
-              loading={loading}
+      <main className="main">
+        <div className="board-heading">
+          <h2>
+            {day === 'today' ? '今日' : '明日'}
+            {visible ? ` · ${visible.dateLabel}` : ''}
+          </h2>
+          <span className="count">
+            {visible
+              ? `${visible.appointments.length} 单 · ${visible.therapists.length} 位养生师`
+              : loading
+                ? '加载中'
+                : '—'}
+          </span>
+        </div>
+
+        {visible ? (
+          visible.appointments.length === 0 ? (
+            <div className="empty">
+              {loading ? '正在拉取排钟…' : '该日暂无可见预约'}
+            </div>
+          ) : (
+            <VerticalBoard
+              therapists={visible.therapists}
+              appointments={visible.appointments}
             />
-            <BoardPanel
-              heading={`明日 · ${tomorrowSnap?.dateLabel ?? ''}`}
-              snap={tomorrowSnap}
-              loading={loading}
-            />
-          </>
+          )
         ) : (
-          <BoardPanel
-            heading={`${day === 'today' ? '今日' : '明日'} · ${snap?.dateLabel ?? ''}`}
-            snap={snap}
-            loading={loading}
-          />
+          <div className="empty">{loading ? '正在拉取排钟…' : '暂无数据'}</div>
         )}
       </main>
 
       <footer className="foot">
         <span>营业参考 10:30–22:30</span>
-        <span>只读看板 · 后台账号仅在服务端同步</span>
+        <span>只读看板 · 账号仅服务端同步</span>
       </footer>
     </div>
-  )
-}
-
-function BoardPanel({
-  heading,
-  snap,
-  loading,
-}: {
-  heading: string
-  snap: ScheduleSnapshot | null
-  loading: boolean
-}) {
-  return (
-    <section className="board-panel">
-      <div className="board-heading">
-        <h2>{heading}</h2>
-        <span className="count">
-          {snap
-            ? `${snap.appointments.length} 单 · ${snap.therapists.length} 位养生师`
-            : loading
-              ? '加载中'
-              : '—'}
-        </span>
-      </div>
-      {snap ? (
-        <GanttBoard
-          therapists={snap.therapists}
-          appointments={snap.appointments}
-        />
-      ) : (
-        <div className="empty">{loading ? '正在拉取排钟…' : '暂无数据'}</div>
-      )}
-      {snap && snap.appointments.length === 0 ? (
-        <div className="empty subtle">该日暂无预约项目单</div>
-      ) : null}
-    </section>
   )
 }

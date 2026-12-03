@@ -1,29 +1,25 @@
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=ZCOOL+XiaoWei&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
 
 :root {
-  --font-display: 'ZCOOL XiaoWei', 'Noto Serif SC', serif;
   --font-sans: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
 
-  --brand: #3f6b4a;
-  --brand-soft: #7fae8c;
-  --brand-deep: #2c4d35;
-  --accent: #5a7d62;
-  --arrival: #c4a35a;
+  --primary: #2563eb;
+  --primary-deep: #1d4ed8;
+  --primary-soft: #dbeafe;
+  --ring: #2563eb;
 
-  --ink: #243028;
-  --ink-soft: #3d4a40;
-  --muted: #6b766e;
-
-  --bg: #e7ece6;
-  --bg-deep: #d5ddd4;
-  --surface: #f3f6f1;
-  --line: #c5cec3;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --muted-bg: #f8fafc;
+  --ink: #0f172a;
+  --ink-soft: #334155;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --danger-bg: #fef2f2;
+  --danger: #991b1b;
 
   color: var(--ink);
-  background:
-    radial-gradient(1200px 600px at 10% -10%, #dfe8dc 0%, transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, #e4ddd0 0%, transparent 50%),
-    linear-gradient(165deg, #eef2eb 0%, var(--bg) 45%, #e2e7df 100%);
+  background: var(--bg);
   font-family: var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -42,16 +38,33 @@ body,
 #root {
   margin: 0;
   min-height: 100%;
+  background: var(--bg);
 }
 
 body {
   min-width: 320px;
+  overscroll-behavior-y: contain;
+}
+
+button,
+select {
+  font-family: inherit;
+  touch-action: manipulation;
 }
 
 button {
-  font-family: inherit;
+  cursor: pointer;
 }
 
 a {
-  color: var(--brand-deep);
+  color: var(--primary-deep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
