@@ -20,23 +20,25 @@ export type DisplayStatusKey =
 export interface DisplayStatus {
   key: DisplayStatusKey
   label: string
-  /** Keep raw code for debugging/tooltips when not merged */
   rawStatus: number
 }
 
-/** Blue-family / neutral palette — no green. */
+/**
+ * Status colors (product override):
+ * 待到店 = green, 服务中 = blue, 已完成 = gray
+ */
 export const DISPLAY_STATUS_COLORS: Record<
   DisplayStatusKey,
   { bg: string; fg: string; border: string }
 > = {
-  waiting_arrive: { bg: '#DBEAFE', fg: '#1E3A8A', border: '#93C5FD' },
-  waiting_start: { bg: '#E0F2FE', fg: '#0C4A6E', border: '#7DD3FC' },
-  in_service: { bg: '#2563EB', fg: '#FFFFFF', border: '#1D4ED8' },
-  completed: { bg: '#F1F5F9', fg: '#334155', border: '#CBD5E1' },
-  cancelled: { bg: '#E2E8F0', fg: '#64748B', border: '#94A3B8' },
-  hanging: { bg: '#EEF2FF', fg: '#3730A3', border: '#A5B4FC' },
-  complaint_open: { bg: '#FEE2E2', fg: '#991B1B', border: '#FCA5A5' },
-  complaint_done: { bg: '#FFEDD5', fg: '#9A3412', border: '#FDBA74' },
+  waiting_arrive: { bg: '#16A34A', fg: '#FFFFFF', border: '#15803D' }, // 待到店 green
+  waiting_start: { bg: '#86EFAC', fg: '#14532D', border: '#4ADE80' }, // 待起钟 light green
+  in_service: { bg: '#2563EB', fg: '#FFFFFF', border: '#1D4ED8' }, // 服务中 blue
+  completed: { bg: '#E2E8F0', fg: '#475569', border: '#94A3B8' }, // 已完成 gray
+  cancelled: { bg: '#F1F5F9', fg: '#64748B', border: '#CBD5E1' },
+  hanging: { bg: '#C4B5FD', fg: '#4C1D95', border: '#8B5CF6' },
+  complaint_open: { bg: '#F87171', fg: '#FFFFFF', border: '#DC2626' },
+  complaint_done: { bg: '#FDBA74', fg: '#7C2D12', border: '#F97316' },
   other: { bg: '#F8FAFC', fg: '#475569', border: '#CBD5E1' },
 }
 
@@ -80,7 +82,6 @@ export function statusLabel(rawStatus: number): string {
   return toDisplayStatus(rawStatus).label
 }
 
-/** Legend order for visible display statuses. */
 export const LEGEND_DISPLAY: DisplayStatusKey[] = [
   'waiting_arrive',
   'waiting_start',

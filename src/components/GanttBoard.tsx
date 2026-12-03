@@ -8,7 +8,10 @@ import {
 } from '../lib/time'
 import { statusStyle, toDisplayStatus } from '../lib/status'
 
-const LABEL_WIDTH = 96
+/** Vertical pixels for the full shop-day span. */
+const TRACK_HEIGHT = 720
+const LANE_MIN_WIDTH = 112
+const TIME_COL_WIDTH = 52
 
 interface Props {
   therapists: Therapist[]
@@ -20,115 +23,138 @@ function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n))
 }
 
-function rangeStyle(start: Date, end: Date) {
+/** Map a time range onto the vertical track (top → earlier). */
+function verticalRange(start: Date, end: Date) {
   const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
   const s = clamp(minutesOfDay(start), GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
   const e = clamp(minutesOfDay(end), GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
-  const left = ((s - GANTT_OPEN_MINUTES) / span) * 100
-  const width = Math.max(((e - s) / span) * 100, 1.2)
-  return { left: `${left}%`, width: `${width}%` }
+  const top = ((s - GANTT_OPEN_MINUTES) / span) * 100
+  const height = Math.max(((e - s) / span) * 100, 1.4)
+  return { top: `${top}%`, height: `${height}%` }
 }
 
-function markerStyle(at: Date) {
+function verticalMarker(at: Date) {
   const span = GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES
   const m = clamp(minutesOfDay(at), GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES)
-  const left = ((m - GANTT_OPEN_MINUTES) / span) * 100
-  return { left: `${left}%` }
+  const top = ((m - GANTT_OPEN_MINUTES) / span) * 100
+  return { top: `${top}%` }
 }
 
-function LaneBars({ items }: { items: Appointment[] }) {
+function TherapistLane({
+  therapist,
+  items,
+}: {
+  therapist: Therapist
+  items: Appointment[]
+}) {
   return (
-    <div className="gantt-lane">
-      {items.map((a) => {
-        const display = toDisplayStatus(a.status)
-        const colors = statusStyle(a.status)
-        const scheduled = rangeStyle(a.scheduledStartAt, a.scheduledEndAt)
-        const actualEnd =
-          a.actualEndAt ||
-          (a.actualStartAt
-            ? new Date(
-                a.actualStartAt.getTime() +
-                  Math.max(
-                    15 * 60_000,
-                    a.scheduledEndAt.getTime() - a.scheduledStartAt.getTime(),
-                  ),
-              )
-            : undefined)
-        const actual =
-          a.actualStartAt && actualEnd
-            ? rangeStyle(a.actualStartAt, actualEnd)
-            : null
+    <div className="vline" style={{ minWidth: LANE_MIN_WIDTH }}>
+      <div className="vline-head">
+        <span className="therapist-name">{therapist.name}</span>
+        {therapist.workName ? (
+          <span className="therapist-meta">{therapist.workName}</span>
+        ) : null}
+      </div>
+      <div className="vline-track" style={{ height: TRACK_HEIGHT }}>
+        {hourTicks(GANTT_OPEN_MINUTES, GANTT_CLOSE_MINUTES).map((m) => (
+          <span
+            key={m}
+            className="v-grid"
+            style={{
+              top: `${((m - GANTT_OPEN_MINUTES) / (GANTT_CLOSE_MINUTES - GANTT_OPEN_MINUTES)) * 100}%`,
+            }}
+          />
+        ))}
 
-        const phone = a.customerPhoneMasked
-        const title = [
-          a.serviceName,
-          `预约 ${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`,
-          a.scheduledArrivalAt
-            ? `到店预约 ${formatClock(a.scheduledArrivalAt)}`
-            : null,
-          a.actualStartAt
-            ? `实际 ${formatClock(a.actualStartAt)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '（未下钟）'}`
-            : '尚未起钟',
-          phone ? `客户 ${phone}` : null,
-          display.label,
-        ]
-          .filter(Boolean)
-          .join('\n')
+        {items.map((a) => {
+          const display = toDisplayStatus(a.status)
+          const colors = statusStyle(a.status)
+          const scheduled = verticalRange(a.scheduledStartAt, a.scheduledEndAt)
+          const actualEnd =
+            a.actualEndAt ||
+            (a.actualStartAt
+              ? new Date(
+                  a.actualStartAt.getTime() +
+                    Math.max(
+                      15 * 60_000,
+                      a.scheduledEndAt.getTime() - a.scheduledStartAt.getTime(),
+                    ),
+                )
+              : undefined)
+          const actual =
+            a.actualStartAt && actualEnd
+              ? verticalRange(a.actualStartAt, actualEnd)
+              : null
 
-        return (
-          <div key={a.id} className="apt-group" title={title}>
-            <div className="apt-bar apt-scheduled" style={scheduled} aria-hidden />
+          const phone = a.customerPhoneMasked
+          const title = [
+            a.serviceName,
+            `预约 ${formatClock(a.scheduledStartAt)}–${formatClock(a.scheduledEndAt)}`,
+            a.scheduledArrivalAt
+              ? `到店预约 ${formatClock(a.scheduledArrivalAt)}`
+              : null,
+            a.actualStartAt
+              ? `实际 ${formatClock(a.actualStartAt)}${a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '（未下钟）'}`
+              : '尚未起钟',
+            phone ? `客户 ${phone}` : null,
+            display.label,
+          ]
+            .filter(Boolean)
+            .join('\n')
 
-            {a.scheduledArrivalAt ? (
-              <div
-                className="apt-arrival"
-                style={markerStyle(a.scheduledArrivalAt)}
-                aria-hidden
-              />
-            ) : null}
-
-            {actual ? (
-              <div
-                className={`apt-bar apt-actual${a.actualEndAt ? '' : ' apt-open'}`}
-                style={{
-                  ...actual,
-                  background: colors.bg,
-                  borderColor: colors.border,
-                  color: colors.fg,
-                }}
-              >
-                <span className="apt-label">
-                  <strong>{a.serviceName}</strong>
-                  <span>
-                    {formatClock(a.actualStartAt!)}
-                    {a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '·进行中'}
-                    {' · '}
-                    {display.label}
+          return (
+            <div key={a.id} className="vbar-group" title={title}>
+              <div className="vbar vbar-scheduled" style={scheduled} aria-hidden />
+              {a.scheduledArrivalAt ? (
+                <div
+                  className="vbar-arrival"
+                  style={verticalMarker(a.scheduledArrivalAt)}
+                  aria-hidden
+                />
+              ) : null}
+              {actual ? (
+                <div
+                  className={`vbar vbar-actual${a.actualEndAt ? '' : ' vbar-open'}`}
+                  style={{
+                    ...actual,
+                    background: colors.bg,
+                    borderColor: colors.border,
+                    color: colors.fg,
+                  }}
+                >
+                  <span className="vbar-label">
+                    <strong>{a.serviceName}</strong>
+                    <span>
+                      {formatClock(a.actualStartAt!)}
+                      {a.actualEndAt ? `–${formatClock(a.actualEndAt)}` : '·进行中'}
+                    </span>
+                    <span>{display.label}</span>
                   </span>
-                </span>
-              </div>
-            ) : (
-              <div
-                className="apt-bar apt-planned-fill"
-                style={{
-                  ...scheduled,
-                  background: colors.bg,
-                  borderColor: colors.border,
-                  color: colors.fg,
-                }}
-              >
-                <span className="apt-label">
-                  <strong>{a.serviceName}</strong>
-                  <span>
-                    {formatClock(a.scheduledStartAt)}–
-                    {formatClock(a.scheduledEndAt)} · {display.label}
+                </div>
+              ) : (
+                <div
+                  className="vbar vbar-planned-fill"
+                  style={{
+                    ...scheduled,
+                    background: colors.bg,
+                    borderColor: colors.border,
+                    color: colors.fg,
+                  }}
+                >
+                  <span className="vbar-label">
+                    <strong>{a.serviceName}</strong>
+                    <span>
+                      {formatClock(a.scheduledStartAt)}–
+                      {formatClock(a.scheduledEndAt)}
+                    </span>
+                    <span>{display.label}</span>
                   </span>
-                </span>
-              </div>
-            )}
-          </div>
-        )
-      })}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -139,7 +165,7 @@ export function GanttBoard({ therapists, appointments, now = new Date() }: Props
   const nowMin = minutesOfDay(now)
   const showNow =
     nowMin >= GANTT_OPEN_MINUTES && nowMin <= GANTT_CLOSE_MINUTES
-  const nowPct = ((nowMin - GANTT_OPEN_MINUTES) / span) * 100
+  const nowTop = ((nowMin - GANTT_OPEN_MINUTES) / span) * 100
 
   const byTherapist = new Map<string, Appointment[]>()
   for (const a of appointments) {
@@ -153,65 +179,55 @@ export function GanttBoard({ therapists, appointments, now = new Date() }: Props
     )
   }
 
-  const rows =
+  const lanes =
     therapists.length > 0
       ? therapists
-      : [{ id: '_empty', name: '暂无排钟', storeId: '' }]
+      : [{ id: '_empty', name: '暂无', storeId: '' }]
 
   return (
-    <div className="gantt" role="table" aria-label="养生师排钟甘特图">
-      <div className="gantt-scroll">
-        <div className="gantt-head" role="row">
+    <div className="vgantt" aria-label="养生师纵向时间甘特图">
+      <div className="vgantt-scroll">
+        <div className="vgantt-grid">
+          {/* Sticky time axis column */}
           <div
-            className="gantt-corner gantt-sticky-col"
-            style={{ width: LABEL_WIDTH, minWidth: LABEL_WIDTH }}
+            className="vtime-col"
+            style={{ width: TIME_COL_WIDTH, minWidth: TIME_COL_WIDTH }}
           >
-            养生师
+            <div className="vtime-corner">时间</div>
+            <div className="vtime-track" style={{ height: TRACK_HEIGHT }}>
+              {ticks.map((m) => (
+                <span
+                  key={m}
+                  className="vtime-tick"
+                  style={{
+                    top: `${((m - GANTT_OPEN_MINUTES) / span) * 100}%`,
+                  }}
+                >
+                  {formatMinutes(m)}
+                </span>
+              ))}
+              {showNow ? (
+                <span className="vnow-line" style={{ top: `${nowTop}%` }} />
+              ) : null}
+            </div>
           </div>
-          <div className="gantt-timeline-head">
-            {ticks.map((m) => (
+
+          {/* Therapist vertical swimlanes */}
+          <div className="vlanes">
+            {showNow ? (
               <span
-                key={m}
-                className="tick"
-                style={{
-                  left: `${((m - GANTT_OPEN_MINUTES) / span) * 100}%`,
-                }}
-              >
-                {formatMinutes(m)}
-              </span>
+                className="vnow-line vnow-across"
+                style={{ top: `calc(2.6rem + ${TRACK_HEIGHT}px * ${nowTop / 100})` }}
+              />
+            ) : null}
+            {lanes.map((t) => (
+              <TherapistLane
+                key={t.id}
+                therapist={t}
+                items={byTherapist.get(t.id) || []}
+              />
             ))}
           </div>
-        </div>
-
-        <div className="gantt-body">
-          {rows.map((t) => (
-            <div className="gantt-row" role="row" key={t.id}>
-              <div
-                className="gantt-label gantt-sticky-col"
-                style={{ width: LABEL_WIDTH, minWidth: LABEL_WIDTH }}
-              >
-                <span className="therapist-name">{t.name}</span>
-                {t.workName ? (
-                  <span className="therapist-meta">{t.workName}</span>
-                ) : null}
-              </div>
-              <div className="gantt-track">
-                {ticks.map((m) => (
-                  <span
-                    key={m}
-                    className="grid-line"
-                    style={{
-                      left: `${((m - GANTT_OPEN_MINUTES) / span) * 100}%`,
-                    }}
-                  />
-                ))}
-                {showNow ? (
-                  <span className="now-line" style={{ left: `${nowPct}%` }} />
-                ) : null}
-                <LaneBars items={byTherapist.get(t.id) || []} />
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     </div>
