@@ -7,14 +7,66 @@
  *   MAI_ADMIN_PASSWORD
  */
 
-import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs'
+import {
+  writeFileSync,
+  readFileSync,
+  mkdirSync,
+  existsSync,
+  accessSync,
+  constants as fsConstants,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
-const CACHE_PATH = join(ROOT, 'data', 'cache', 'schedule.json')
-const COOKIE_PATH = join(ROOT, 'data', 'cache', '.session-cookies')
+
+/**
+ * Serverless hosts (Vercel/Cursor Apps) ship a read-only `/var/task`.
+ * Prefer a writable cache dir under /tmp, fall back to repo data/cache locally.
+ */
+function resolveCacheDir() {
+  const candidates = []
+  if (process.env.MAI_CACHE_DIR) candidates.push(process.env.MAI_CACHE_DIR)
+  // Always allow /tmp on Lambda/Vercel-style runtimes
+  if (
+    process.env.VERCEL ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.CURSOR_APP_ID ||
+    process.cwd().startsWith('/var/task')
+  ) {
+    candidates.push(join(tmpdir(), 'mai-schedule-board'))
+  }
+  candidates.push(join(ROOT, 'data', 'cache'))
+  candidates.push(join(tmpdir(), 'mai-schedule-board'))
+
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, { recursive: true })
+      accessSync(dir, fsConstants.W_OK)
+      return dir
+    } catch {
+      // try next
+    }
+  }
+  return join(tmpdir(), 'mai-schedule-board')
+}
+
+let CACHE_DIR = resolveCacheDir()
+let CACHE_PATH = join(CACHE_DIR, 'schedule.json')
+let COOKIE_PATH = join(CACHE_DIR, '.session-cookies')
+
+/** In-memory jar for the current isolate (survives warm serverless invocations). */
+let memoryJar = null
+/** Last successful sync payload when disk cache cannot be written. */
+let memoryCache = null
+
+function refreshPaths() {
+  CACHE_DIR = resolveCacheDir()
+  CACHE_PATH = join(CACHE_DIR, 'schedule.json')
+  COOKIE_PATH = join(CACHE_DIR, '.session-cookies')
+}
 
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -111,17 +163,30 @@ function applySetCookie(jar, headers) {
 }
 
 function saveJar(jar) {
-  mkdirSync(dirname(COOKIE_PATH), { recursive: true })
-  const lines = ['# Netscape HTTP Cookie File']
-  for (const [k, v] of jar) {
-    lines.push(`wxapp.maimassage.com\tFALSE\t/\tFALSE\t0\t${k}\t${v}`)
+  memoryJar = jar
+  refreshPaths()
+  try {
+    mkdirSync(dirname(COOKIE_PATH), { recursive: true })
+    const lines = ['# Netscape HTTP Cookie File']
+    for (const [k, v] of jar) {
+      lines.push(`wxapp.maimassage.com\tFALSE\t/\tFALSE\t0\t${k}\t${v}`)
+    }
+    writeFileSync(COOKIE_PATH, lines.join('\n') + '\n')
+  } catch (err) {
+    // Read-only bundle FS (EROFS) must not abort a successful admin login.
+    console.warn('[admin] cookie jar not persisted:', err?.message || err)
   }
-  writeFileSync(COOKIE_PATH, lines.join('\n') + '\n')
 }
 
 function loadJar() {
-  if (!existsSync(COOKIE_PATH)) return new Map()
-  return parseCookieJar(readFileSync(COOKIE_PATH, 'utf8'))
+  if (memoryJar && memoryJar.size > 0) return new Map(memoryJar)
+  refreshPaths()
+  try {
+    if (!existsSync(COOKIE_PATH)) return new Map()
+    return parseCookieJar(readFileSync(COOKIE_PATH, 'utf8'))
+  } catch {
+    return new Map()
+  }
 }
 
 async function adminFetch(base, jar, path, { method = 'GET', body, headers = {} } = {}) {
@@ -362,11 +427,24 @@ async function fetchOrders(base, jar, rangeStart, rangeEnd, adminStoreIds) {
 }
 
 export function readCache() {
-  if (!existsSync(CACHE_PATH)) return null
+  if (memoryCache) return memoryCache
+  refreshPaths()
   try {
+    if (!existsSync(CACHE_PATH)) return null
     return JSON.parse(readFileSync(CACHE_PATH, 'utf8'))
   } catch {
     return null
+  }
+}
+
+function persistCache(cache) {
+  memoryCache = cache
+  refreshPaths()
+  try {
+    mkdirSync(dirname(CACHE_PATH), { recursive: true })
+    writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2))
+  } catch (err) {
+    console.warn('[admin] schedule cache not persisted:', err?.message || err)
   }
 }
 
@@ -403,11 +481,11 @@ export async function syncSchedule({ forceLogin = false } = {}) {
       rawTotal: data.total,
       rawFetched: data.rows.length,
       appointmentCount: mapped.appointments.length,
+      cacheDir: CACHE_DIR,
     },
   }
 
-  mkdirSync(dirname(CACHE_PATH), { recursive: true })
-  writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2))
+  persistCache(cache)
   return cache
 }
 

@@ -39,6 +39,9 @@ async function resolveCache({ force = false } = {}) {
   } catch (err) {
     const existing = readCache()
     if (existing) return existing
+    if (process.env.MAI_ADMIN_USER && process.env.MAI_ADMIN_PASSWORD) {
+      throw err
+    }
     console.warn('[api] sync failed, using mock:', err?.message || err)
     return buildMockCache()
   }
@@ -97,8 +100,16 @@ export async function handleAuthLogout() {
 export async function handleSchedule(request) {
   const denied = requireAuth(request)
   if (denied) return denied
-  const cache = await resolveCache()
-  return json(200, cache)
+  try {
+    const cache = await resolveCache()
+    return json(200, cache)
+  } catch (err) {
+    return json(502, {
+      ok: false,
+      error: String(err?.message || err),
+      code: 'SYNC_FAILED',
+    })
+  }
 }
 
 export async function handleRefresh(request) {
@@ -114,10 +125,31 @@ export async function handleRefresh(request) {
       cache,
     })
   } catch (err) {
-    const fallback = readCache() || buildMockCache()
+    const msg = String(err?.message || err)
+    // Prefer last real API cache over mock when admin sync fails.
+    const existing = readCache()
+    if (existing?.source === 'api') {
+      return json(200, {
+        ok: true,
+        warning: msg,
+        syncedAt: existing.syncedAt,
+        appointmentCount: existing.appointments.length,
+        therapistCount: existing.therapists.length,
+        cache: existing,
+      })
+    }
+    // Do not silently succeed with demo data when admin secrets are configured.
+    if (process.env.MAI_ADMIN_USER && process.env.MAI_ADMIN_PASSWORD) {
+      return json(502, {
+        ok: false,
+        error: msg,
+        code: 'SYNC_FAILED',
+      })
+    }
+    const fallback = buildMockCache()
     return json(200, {
       ok: true,
-      warning: String(err?.message || err),
+      warning: msg,
       syncedAt: fallback.syncedAt,
       appointmentCount: fallback.appointments.length,
       therapistCount: fallback.therapists.length,
