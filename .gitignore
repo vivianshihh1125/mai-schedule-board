@@ -25,3 +25,6 @@ data/cache/*
 *.njsproj
 *.sln
 *.sw?
+
+**/__pycache__/
+*.pyc
