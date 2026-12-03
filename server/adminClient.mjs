@@ -1,0 +1,394 @@
+/**
+ * Server-only FastAdmin client. Credentials from env — never import from client code.
+ *
+ * Env:
+ *   MAI_ADMIN_BASE   (default https://wxapp.maimassage.com)
+ *   MAI_ADMIN_USER
+ *   MAI_ADMIN_PASSWORD
+ */
+
+import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const ROOT = join(__dirname, '..')
+const CACHE_PATH = join(ROOT, 'data', 'cache', 'schedule.json')
+const COOKIE_PATH = join(ROOT, 'data', 'cache', '.session-cookies')
+
+const UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+
+const STATUS_LABELS = {
+  [-1]: '待支付',
+  0: '待到店',
+  1: '待起钟',
+  2: '服务中',
+  3: '已完成',
+  4: '退款中',
+  5: '已退款',
+  6: '待评价',
+  7: '已评价',
+  8: '已取消',
+  9: '已关闭',
+  10: '投诉待处理',
+  11: '投诉已处理',
+  12: '挂单',
+}
+
+const STORE_MAP = [
+  { id: 'luoxiu', adminId: 261, name: '罗秀创邑店' },
+  { id: 'huali', adminId: 279, name: '华理美乐源' },
+]
+
+function loadEnvFile() {
+  for (const name of ['.env.local', '.env']) {
+    const p = join(ROOT, name)
+    if (!existsSync(p)) continue
+    const text = readFileSync(p, 'utf8')
+    for (const line of text.split('\n')) {
+      const t = line.trim()
+      if (!t || t.startsWith('#')) continue
+      const i = t.indexOf('=')
+      if (i < 0) continue
+      const key = t.slice(0, i).trim()
+      let val = t.slice(i + 1).trim()
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1)
+      }
+      if (process.env[key] === undefined) process.env[key] = val
+    }
+  }
+}
+
+function shanghaiDateString(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d)
+}
+
+function nextShanghaiDate(dateStr) {
+  const anchor = new Date(`${dateStr}T12:00:00+08:00`)
+  const next = new Date(anchor.getTime() + 24 * 60 * 60 * 1000)
+  return shanghaiDateString(next)
+}
+
+function parseCookieJar(text) {
+  const map = new Map()
+  for (const line of text.split('\n')) {
+    if (!line || line.startsWith('#')) continue
+    const parts = line.split('\t')
+    if (parts.length < 7) continue
+    map.set(parts[5], parts[6])
+  }
+  return map
+}
+
+function cookieHeader(jar) {
+  return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
+}
+
+function applySetCookie(jar, headers) {
+  const raw = headers.getSetCookie?.() ?? []
+  const list = raw.length
+    ? raw
+    : headers.get('set-cookie')
+      ? [headers.get('set-cookie')]
+      : []
+  for (const c of list) {
+    if (!c) continue
+    const [pair] = c.split(';')
+    const eq = pair.indexOf('=')
+    if (eq < 0) continue
+    jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim())
+  }
+}
+
+function saveJar(jar) {
+  mkdirSync(dirname(COOKIE_PATH), { recursive: true })
+  const lines = ['# Netscape HTTP Cookie File']
+  for (const [k, v] of jar) {
+    lines.push(`wxapp.maimassage.com\tFALSE\t/\tFALSE\t0\t${k}\t${v}`)
+  }
+  writeFileSync(COOKIE_PATH, lines.join('\n') + '\n')
+}
+
+function loadJar() {
+  if (!existsSync(COOKIE_PATH)) return new Map()
+  return parseCookieJar(readFileSync(COOKIE_PATH, 'utf8'))
+}
+
+async function adminFetch(base, jar, path, { method = 'GET', body, headers = {} } = {}) {
+  const url = path.startsWith('http') ? path : `${base}${path}`
+  const res = await fetch(url, {
+    method,
+    redirect: 'manual',
+    headers: {
+      'User-Agent': UA,
+      Cookie: cookieHeader(jar),
+      ...headers,
+    },
+    body,
+  })
+  applySetCookie(jar, res.headers)
+  return res
+}
+
+async function ensureLogin(base, jar, user, password) {
+  // Probe: order index should JSON when authed
+  const probe = await adminFetch(
+    base,
+    jar,
+    '/back.php/order/project/index?offset=0&limit=1',
+    {
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json',
+        Referer: `${base}/back.php/order/project?addtabs=1`,
+      },
+    },
+  )
+  const probeText = await probe.text()
+  try {
+    const j = JSON.parse(probeText)
+    if (typeof j.total === 'number' && Array.isArray(j.rows)) {
+      saveJar(jar)
+      return
+    }
+  } catch {
+    // need login
+  }
+
+  const loginPage = await adminFetch(base, jar, '/back.php/index/login')
+  const html = await loginPage.text()
+  const tokenMatch = html.match(/name="__token__"\s+value="([^"]+)"/)
+  if (!tokenMatch) {
+    // Already redirected / logged in without token form
+    if (html.includes('controllername":"index"') || jar.has('keeplogin')) {
+      saveJar(jar)
+      return
+    }
+    throw new Error('Login page missing CSRF token')
+  }
+  const body = new URLSearchParams({
+    __token__: tokenMatch[1],
+    username: user,
+    password,
+    keeplogin: '1',
+  })
+  const loginRes = await adminFetch(base, jar, '/back.php/index/login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+    },
+    body,
+  })
+  const loginJson = JSON.parse(await loginRes.text())
+  if (loginJson.code !== 1) {
+    throw new Error(`Admin login failed: ${loginJson.msg || 'unknown'}`)
+  }
+  saveJar(jar)
+}
+
+function maskPhone(phone) {
+  if (!phone) return undefined
+  if (String(phone).includes('*')) return String(phone)
+  const digits = String(phone).replace(/\D/g, '')
+  if (digits.length < 7) return '****'
+  return `${digits.slice(0, 3)}****${digits.slice(-4)}`
+}
+
+function toIsoShanghai(date, hm) {
+  if (!date || !hm) return undefined
+  const parts = String(hm).trim().split(':').map(Number)
+  const pad = (n) => String(n ?? 0).padStart(2, '0')
+  return `${date}T${pad(parts[0])}:${pad(parts[1] || 0)}:${pad(parts[2] || 0)}+08:00`
+}
+
+function normalizeDateTime(value, fallbackDate) {
+  if (!value) return undefined
+  const v = String(value).trim()
+  if (!v || v === '0' || v.startsWith('0000')) return undefined
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(v)) {
+    return v.replace(' ', 'T') + '+08:00'
+  }
+  if (/^\d{1,2}:\d{2}/.test(v) && fallbackDate) {
+    return toIsoShanghai(fallbackDate, v)
+  }
+  return undefined
+}
+
+function mapRows(rows) {
+  const therapists = new Map()
+  const appointments = []
+
+  for (const row of rows) {
+    const adminStoreId = Number(row.store_id)
+    const store = STORE_MAP.find((s) => s.adminId === adminStoreId)
+    if (!store) continue
+    const storeName =
+      row.store?.store_name || row.store?.name || store.name
+    const projects = row.orderproject || []
+    for (const p of projects) {
+      const eid = String(p.eid ?? '')
+      if (!eid || eid === '0') continue
+      const therapistName = p.real_name || p.work_name || `养生师${eid}`
+      if (!therapists.has(eid)) {
+        therapists.set(eid, {
+          id: eid,
+          name: therapistName,
+          storeId: store.id,
+          workName: p.work_name || undefined,
+          eidNumber: p.eid_number || undefined,
+        })
+      }
+      const scheduledStart =
+        normalizeDateTime(
+          p.clock_date && p.start_time
+            ? `${p.clock_date} ${p.start_time}`
+            : null,
+        ) ||
+        toIsoShanghai(p.clock_date || row.make_date, p.start_time) ||
+        toIsoShanghai(row.make_date, row.make_time)
+      const scheduledEnd =
+        normalizeDateTime(
+          p.clock_end_date && p.over_time
+            ? `${p.clock_end_date} ${p.over_time}`
+            : null,
+        ) || toIsoShanghai(p.clock_end_date || p.over_date || p.clock_date, p.over_time)
+      if (!scheduledStart || !scheduledEnd) continue
+
+      const status = Number(p.order_do_status)
+      appointments.push({
+        id: String(p.id),
+        orderId: String(row.id),
+        orderSn: String(row.order_sn || ''),
+        orderProjectSn: String(p.order_project_sn || ''),
+        storeId: store.id,
+        storeName: store.name,
+        therapistId: eid,
+        therapistName,
+        serviceName: p.project_name || row.product_name || '项目',
+        scheduledArrivalAt: toIsoShanghai(row.make_date, row.make_time),
+        scheduledStartAt: scheduledStart,
+        scheduledEndAt: scheduledEnd,
+        actualStartAt: normalizeDateTime(p.actual_clock_start),
+        actualEndAt: normalizeDateTime(p.actual_clock_end),
+        customerNickname: row.ta_real_name || row.user_name || undefined,
+        customerPhoneMasked: maskPhone(row.ta_phone || row.mobile),
+        status,
+        statusLabel: STATUS_LABELS[status] ?? `状态${status}`,
+      })
+    }
+  }
+
+  return {
+    therapists: [...therapists.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, 'zh-CN'),
+    ),
+    appointments,
+  }
+}
+
+async function fetchOrders(base, jar, rangeStart, rangeEnd, adminStoreIds) {
+  const filter = {
+    store_id: adminStoreIds.join(','),
+    make_data: `${rangeStart} - ${rangeEnd}`,
+  }
+  const op = {
+    store_id: 'IN',
+    make_data: 'RANGE',
+  }
+  const qs = new URLSearchParams({
+    addtabs: '1',
+    sort: 'id',
+    order: 'desc',
+    offset: '0',
+    limit: '500',
+    filter: JSON.stringify(filter),
+    op: JSON.stringify(op),
+  })
+  const res = await adminFetch(
+    base,
+    jar,
+    `/back.php/order/project/index?${qs}`,
+    {
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json',
+        Referer: `${base}/back.php/order/project?addtabs=1`,
+      },
+    },
+  )
+  const text = await res.text()
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error(`Order API returned non-JSON (HTTP ${res.status})`)
+  }
+  if (!Array.isArray(data.rows)) {
+    throw new Error('Order API missing rows — session may be invalid')
+  }
+  return data
+}
+
+export function readCache() {
+  if (!existsSync(CACHE_PATH)) return null
+  try {
+    return JSON.parse(readFileSync(CACHE_PATH, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+export async function syncSchedule({ forceLogin = false } = {}) {
+  loadEnvFile()
+  const base = (process.env.MAI_ADMIN_BASE || 'https://wxapp.maimassage.com').replace(
+    /\/$/,
+    '',
+  )
+  const user = process.env.MAI_ADMIN_USER
+  const password = process.env.MAI_ADMIN_PASSWORD
+  if (!user || !password) {
+    throw new Error('Missing MAI_ADMIN_USER / MAI_ADMIN_PASSWORD in env')
+  }
+
+  const jar = forceLogin ? new Map() : loadJar()
+  await ensureLogin(base, jar, user, password)
+
+  const rangeStart = shanghaiDateString()
+  const rangeEnd = nextShanghaiDate(rangeStart)
+  const adminIds = STORE_MAP.map((s) => s.adminId)
+  const data = await fetchOrders(base, jar, rangeStart, rangeEnd, adminIds)
+  const mapped = mapRows(data.rows)
+
+  const cache = {
+    syncedAt: new Date().toISOString(),
+    source: 'api',
+    rangeStart,
+    rangeEnd,
+    stores: STORE_MAP,
+    therapists: mapped.therapists,
+    appointments: mapped.appointments,
+    meta: {
+      rawTotal: data.total,
+      rawFetched: data.rows.length,
+      appointmentCount: mapped.appointments.length,
+    },
+  }
+
+  mkdirSync(dirname(CACHE_PATH), { recursive: true })
+  writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2))
+  return cache
+}
+
+export { CACHE_PATH, STORE_MAP }
