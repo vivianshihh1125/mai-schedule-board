@@ -115,13 +115,31 @@ export async function handleSchedule(request) {
 export async function handleRefresh(request) {
   const denied = requireAuth(request)
   if (denied) return denied
+  let body = {}
   try {
-    const cache = await syncSchedule()
+    const text = await request.text()
+    if (text.length > 4096) {
+      return json(413, { ok: false, error: '请求过大' })
+    }
+    body = text ? JSON.parse(text) : {}
+  } catch {
+    body = {}
+  }
+  const storeId =
+    typeof body.storeId === 'string' && body.storeId.trim()
+      ? body.storeId.trim()
+      : undefined
+  const day =
+    body.day === 'today' || body.day === 'tomorrow' ? body.day : undefined
+  try {
+    // UI refresh is scoped to the selected store + day for faster response.
+    const cache = await syncSchedule({ storeId, day })
     return json(200, {
       ok: true,
       syncedAt: cache.syncedAt,
       appointmentCount: cache.appointments.length,
       therapistCount: cache.therapists.length,
+      scoped: { storeId: storeId || null, day: day || null },
       cache,
     })
   } catch (err) {

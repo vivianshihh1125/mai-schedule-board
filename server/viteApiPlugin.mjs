@@ -112,13 +112,21 @@ function attachApi(middlewares) {
 
       if (url === '/api/refresh' && req.method === 'POST') {
         if (!requireBoardAuth(req, res)) return
+        const body = await readJsonBody(req)
+        const storeId =
+          typeof body.storeId === 'string' && body.storeId.trim()
+            ? body.storeId.trim()
+            : undefined
+        const day =
+          body.day === 'today' || body.day === 'tomorrow' ? body.day : undefined
         try {
-          const cache = await syncSchedule()
+          const cache = await syncSchedule({ storeId, day })
           return sendJson(res, 200, {
             ok: true,
             syncedAt: cache.syncedAt,
             appointmentCount: cache.appointments.length,
             therapistCount: cache.therapists.length,
+            scoped: { storeId: storeId || null, day: day || null },
             cache,
           })
         } catch (err) {

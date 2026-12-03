@@ -108,6 +108,11 @@ export const httpAdapter: ScheduleDataAdapter = {
       const refreshRes = await fetch('/api/refresh', {
         method: 'POST',
         credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storeId: params.storeIds[0],
+          day: params.day,
+        }),
       })
       if (!refreshRes.ok) await parseApiError(refreshRes)
       const refreshBody = await refreshRes.json()

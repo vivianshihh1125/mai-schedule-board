@@ -534,7 +534,75 @@ function persistCache(cache) {
   }
 }
 
-export async function syncSchedule({ forceLogin = false } = {}) {
+function appointmentShanghaiDate(iso) {
+  if (!iso) return null
+  try {
+    return shanghaiDateString(new Date(iso))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Merge a scoped fetch into the existing today/tomorrow multi-store cache
+ * so a single-store refresh does not wipe other shops.
+ */
+function mergeScopedIntoCache(existing, mapped, { storeIds, rangeStart, rangeEnd, rawMeta }) {
+  const storeSet = new Set(storeIds)
+  const kept = (existing?.appointments || []).filter((a) => {
+    if (!storeSet.has(a.storeId)) return true
+    const d = appointmentShanghaiDate(a.scheduledStartAt)
+    if (!d) return true
+    return d < rangeStart || d > rangeEnd
+  })
+
+  const therapistsById = new Map()
+  for (const t of existing?.therapists || []) {
+    if (!storeSet.has(t.storeId)) therapistsById.set(t.id, t)
+  }
+  for (const t of mapped.therapists) therapistsById.set(t.id, t)
+
+  const today = shanghaiDateString()
+  const tomorrow = nextShanghaiDate(today)
+  const appointments = [...kept, ...mapped.appointments]
+
+  return {
+    syncedAt: new Date().toISOString(),
+    source: 'api',
+    rangeStart: existing?.rangeStart || today,
+    rangeEnd: existing?.rangeEnd || tomorrow,
+    stores: STORE_MAP,
+    therapists: [...therapistsById.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, 'zh-CN'),
+    ),
+    appointments,
+    meta: {
+      rawTotal: rawMeta?.rawTotal,
+      rawFetched: rawMeta?.rawFetched,
+      appointmentCount: appointments.length,
+      cacheDir: CACHE_DIR,
+      fieldProbe: mapped.fieldProbe,
+      scoped: { storeIds, rangeStart, rangeEnd },
+    },
+  }
+}
+
+/**
+ * Sync from FastAdmin.
+ *
+ * Options:
+ * - storeId / storeIds: limit to those board store ids (default: all cooperating)
+ * - day: 'today' | 'tomorrow' → single calendar day; omit → today+tomorrow
+ * - forceLogin: drop cookie jar and re-auth
+ *
+ * Scoped syncs merge into the existing cache instead of replacing it.
+ */
+export async function syncSchedule({
+  forceLogin = false,
+  storeId,
+  storeIds,
+  day,
+} = {}) {
   loadEnvFile()
   const base = (process.env.MAI_ADMIN_BASE || 'https://wxapp.maimassage.com').replace(
     /\/$/,
@@ -546,14 +614,56 @@ export async function syncSchedule({ forceLogin = false } = {}) {
     throw new Error('Missing MAI_ADMIN_USER / MAI_ADMIN_PASSWORD in env')
   }
 
+  const requestedIds = storeIds?.length
+    ? storeIds
+    : storeId
+      ? [storeId]
+      : null
+  let selectedStores = STORE_MAP
+  if (requestedIds) {
+    selectedStores = requestedIds
+      .map((id) => STORE_MAP.find((s) => s.id === id))
+      .filter(Boolean)
+    if (selectedStores.length === 0) {
+      throw new Error('未知门店')
+    }
+  }
+
+  const today = shanghaiDateString()
+  let rangeStart = today
+  let rangeEnd = nextShanghaiDate(today)
+  if (day === 'today') {
+    rangeEnd = rangeStart
+  } else if (day === 'tomorrow') {
+    rangeStart = nextShanghaiDate(today)
+    rangeEnd = rangeStart
+  } else if (day != null) {
+    throw new Error('day 仅支持 today / tomorrow')
+  }
+
+  const scoped = Boolean(requestedIds || day === 'today' || day === 'tomorrow')
+
   const jar = forceLogin ? new Map() : loadJar()
   await ensureLogin(base, jar, user, password)
 
-  const rangeStart = shanghaiDateString()
-  const rangeEnd = nextShanghaiDate(rangeStart)
-  const adminIds = STORE_MAP.map((s) => s.adminId)
+  const adminIds = selectedStores.map((s) => s.adminId)
   const data = await fetchOrders(base, jar, rangeStart, rangeEnd, adminIds)
   const mapped = mapRows(data.rows)
+  const rawMeta = {
+    rawTotal: data.total,
+    rawFetched: data.rows.length,
+  }
+
+  if (scoped) {
+    const cache = mergeScopedIntoCache(readCache(), mapped, {
+      storeIds: selectedStores.map((s) => s.id),
+      rangeStart,
+      rangeEnd,
+      rawMeta,
+    })
+    persistCache(cache)
+    return cache
+  }
 
   const cache = {
     syncedAt: new Date().toISOString(),
@@ -564,8 +674,7 @@ export async function syncSchedule({ forceLogin = false } = {}) {
     therapists: mapped.therapists,
     appointments: mapped.appointments,
     meta: {
-      rawTotal: data.total,
-      rawFetched: data.rows.length,
+      ...rawMeta,
       appointmentCount: mapped.appointments.length,
       cacheDir: CACHE_DIR,
       fieldProbe: mapped.fieldProbe,
