@@ -547,13 +547,22 @@ function appointmentShanghaiDate(iso) {
  * Merge a scoped fetch into the existing today/tomorrow multi-store cache
  * so a single-store refresh does not wipe other shops.
  */
+function dateInRange(d, rangeStart, rangeEnd) {
+  return Boolean(d && d >= rangeStart && d <= rangeEnd)
+}
+
 function mergeScopedIntoCache(existing, mapped, { storeIds, rangeStart, rangeEnd, rawMeta }) {
   const storeSet = new Set(storeIds)
   const kept = (existing?.appointments || []).filter((a) => {
     if (!storeSet.has(a.storeId)) return true
-    const d = appointmentShanghaiDate(a.scheduledStartAt)
-    if (!d) return true
-    return d < rangeStart || d > rangeEnd
+    const sched = appointmentShanghaiDate(a.scheduledStartAt)
+    const arrival = appointmentShanghaiDate(a.scheduledArrivalAt)
+    const actual = appointmentShanghaiDate(a.actualStartAt)
+    // Drop anything that could be refreshed by this make_date / actual window.
+    if (dateInRange(sched, rangeStart, rangeEnd)) return false
+    if (dateInRange(arrival, rangeStart, rangeEnd)) return false
+    if (dateInRange(actual, rangeStart, rangeEnd)) return false
+    return true
   })
 
   const therapistsById = new Map()
@@ -592,7 +601,8 @@ function mergeScopedIntoCache(existing, mapped, { storeIds, rangeStart, rangeEnd
  *
  * Options:
  * - storeId / storeIds: limit to those board store ids (default: all cooperating)
- * - day: 'today' | 'tomorrow' → single calendar day; omit → today+tomorrow
+ * - day: 'today' keeps make_date window today→tomorrow (so 明日预约 + 今日起钟
+ *   is not missed). 'tomorrow' = tomorrow only. omit → today+tomorrow.
  * - forceLogin: drop cookie jar and re-auth
  *
  * Scoped syncs merge into the existing cache instead of replacing it.
@@ -632,16 +642,19 @@ export async function syncSchedule({
   const today = shanghaiDateString()
   let rangeStart = today
   let rangeEnd = nextShanghaiDate(today)
-  if (day === 'today') {
-    rangeEnd = rangeStart
+  // Board is today-only, but FastAdmin filters by 预约到店(make_date). Keep
+  // tomorrow in the window so early clock-ins for 明日预约 still sync.
+  if (day === 'today' || day == null) {
+    rangeStart = today
+    rangeEnd = nextShanghaiDate(today)
   } else if (day === 'tomorrow') {
     rangeStart = nextShanghaiDate(today)
     rangeEnd = rangeStart
-  } else if (day != null) {
+  } else {
     throw new Error('day 仅支持 today / tomorrow')
   }
 
-  const scoped = Boolean(requestedIds || day === 'today' || day === 'tomorrow')
+  const scoped = Boolean(requestedIds)
 
   const jar = forceLogin ? new Map() : loadJar()
   await ensureLogin(base, jar, user, password)

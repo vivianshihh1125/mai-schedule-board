@@ -132,7 +132,8 @@ export async function handleRefresh(request) {
   const day =
     body.day === 'today' || body.day === 'tomorrow' ? body.day : undefined
   try {
-    // UI refresh is scoped to the selected store + day for faster response.
+    // Store-scoped refresh; day=today still pulls today+tomorrow make_date
+    // so early clock-ins for 明日预约 are included.
     const cache = await syncSchedule({ storeId, day })
     return json(200, {
       ok: true,

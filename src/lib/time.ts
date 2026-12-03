@@ -1,4 +1,4 @@
-import type { DayKey } from '../types'
+import type { Appointment, DayKey } from '../types'
 
 const SHANGHAI = 'Asia/Shanghai'
 
@@ -9,6 +9,16 @@ export function shanghaiDateString(d: Date): string {
     month: '2-digit',
     day: '2-digit',
   }).format(d)
+}
+
+/**
+ * Calendar day the board should place an order on.
+ * Prefer actual clock-in (covers 明日预约但今日提前起钟).
+ */
+export function boardDateForAppointment(a: Appointment): string {
+  if (a.actualStartAt) return shanghaiDateString(a.actualStartAt)
+  if (a.scheduledArrivalAt) return shanghaiDateString(a.scheduledArrivalAt)
+  return shanghaiDateString(a.scheduledStartAt)
 }
 
 export function shanghaiDayLabel(d: Date): string {

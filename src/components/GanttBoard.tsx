@@ -19,6 +19,8 @@ const MIN_HIT_PCT = (44 / TRACK_HEIGHT) * 100
 interface Props {
   therapists: Therapist[]
   appointments: Appointment[]
+  /** Shanghai YYYY-MM-DD the board is showing (today). */
+  boardDate?: string
   now?: Date
   onSelectAppointment?: (appointment: Appointment) => void
 }
@@ -86,16 +88,30 @@ function ensureMinHit(r: RangePct): RangePct {
 
 function AppointmentBar({
   appointment: a,
+  boardDate,
   zIndex,
   onSelect,
 }: {
   appointment: Appointment
+  boardDate?: string
   zIndex: number
   onSelect?: (appointment: Appointment) => void
 }) {
   const display = toDisplayStatus(a.status)
   const colors = statusStyle(a.status)
-  const scheduled = verticalRange(a.scheduledStartAt, a.scheduledEndAt)
+  const scheduledDay = shanghaiDateString(a.scheduledStartAt)
+  const arrivalDay = a.scheduledArrivalAt
+    ? shanghaiDateString(a.scheduledArrivalAt)
+    : null
+  // 明日预约但今日起钟：甘特只按实际起钟画在今日，避免预约时刻错落在今日轴上。
+  const crossDayEarly =
+    Boolean(boardDate) &&
+    Boolean(a.actualStartAt) &&
+    (scheduledDay !== boardDate || (arrivalDay != null && arrivalDay !== boardDate))
+
+  const scheduled = crossDayEarly
+    ? null
+    : verticalRange(a.scheduledStartAt, a.scheduledEndAt)
   const actualEnd =
     a.actualEndAt ||
     (a.actualStartAt
@@ -112,9 +128,20 @@ function AppointmentBar({
       ? verticalRange(a.actualStartAt, actualEnd)
       : null
 
-  const hit = ensureMinHit(unionRanges(scheduled, ...(actual ? [actual] : [])))
-  const localScheduled = relativeTo(hit, scheduled)
+  const layoutRanges = [
+    ...(scheduled ? [scheduled] : []),
+    ...(actual ? [actual] : []),
+  ]
+  if (layoutRanges.length === 0) return null
+
+  const hit = ensureMinHit(unionRanges(...layoutRanges))
+  const localScheduled = scheduled ? relativeTo(hit, scheduled) : null
   const localActual = actual ? relativeTo(hit, actual) : null
+  const showArrival =
+    !crossDayEarly &&
+    a.scheduledArrivalAt &&
+    (!boardDate ||
+      shanghaiDateString(a.scheduledArrivalAt) === boardDate)
 
   const phone = a.customerPhoneMasked
   const statusText = a.statusLabel || display.label
@@ -162,12 +189,14 @@ function AppointmentBar({
         onSelect?.(a)
       }}
     >
-      <div
-        className="vbar vbar-scheduled"
-        style={toStyle(localScheduled)}
-        aria-hidden
-      />
-      {a.scheduledArrivalAt ? (
+      {localScheduled ? (
+        <div
+          className="vbar vbar-scheduled"
+          style={toStyle(localScheduled)}
+          aria-hidden
+        />
+      ) : null}
+      {showArrival && a.scheduledArrivalAt ? (
         <div
           className="vbar-arrival"
           style={{
@@ -178,7 +207,7 @@ function AppointmentBar({
       ) : null}
       {localActual ? (
         <div
-          className={`vbar vbar-actual${a.actualEndAt ? '' : ' vbar-open'}`}
+          className={`vbar vbar-actual${a.actualEndAt ? '' : ' vbar-open'}${crossDayEarly ? ' vbar-early' : ''}`}
           style={{
             ...toStyle(localActual),
             background: colors.bg,
@@ -188,7 +217,7 @@ function AppointmentBar({
         >
           {label}
         </div>
-      ) : (
+      ) : localScheduled ? (
         <div
           className="vbar vbar-planned-fill"
           style={{
@@ -200,7 +229,7 @@ function AppointmentBar({
         >
           {label}
         </div>
-      )}
+      ) : null}
     </button>
   )
 }
@@ -208,10 +237,12 @@ function AppointmentBar({
 function TherapistLane({
   therapist,
   items,
+  boardDate,
   onSelectAppointment,
 }: {
   therapist: Therapist
   items: Appointment[]
+  boardDate?: string
   onSelectAppointment?: (appointment: Appointment) => void
 }) {
   return (
@@ -237,6 +268,7 @@ function TherapistLane({
           <AppointmentBar
             key={a.id}
             appointment={a}
+            boardDate={boardDate}
             zIndex={10 + index}
             onSelect={onSelectAppointment}
           />
@@ -249,6 +281,7 @@ function TherapistLane({
 export function GanttBoard({
   therapists,
   appointments,
+  boardDate,
   now = new Date(),
   onSelectAppointment,
 }: Props) {
@@ -278,51 +311,50 @@ export function GanttBoard({
 
   return (
     <div className="vgantt" aria-label="养生师纵向时间甘特图">
-      <div className="vgantt-scroll">
-        <div className="vgantt-grid">
-          {/* Sticky time axis column */}
-          <div
-            className="vtime-col"
-            style={{ width: TIME_COL_WIDTH, minWidth: TIME_COL_WIDTH }}
-          >
-            <div className="vtime-corner">时间</div>
-            <div className="vtime-track" style={{ height: TRACK_HEIGHT }}>
-              {ticks.map((m) => (
-                <span
-                  key={m}
-                  className="vtime-tick"
-                  style={{
-                    top: `${((m - GANTT_OPEN_MINUTES) / span) * 100}%`,
-                  }}
-                >
-                  {formatMinutes(m)}
-                </span>
-              ))}
-              {showNow ? (
-                <span className="vnow-line" style={{ top: `${nowTop}%` }} />
-              ) : null}
-            </div>
-          </div>
-
-          {/* Therapist vertical swimlanes */}
-          <div className="vlanes">
-            {showNow ? (
+      <div className="vgantt-grid">
+        {/* Sticky time axis column */}
+        <div
+          className="vtime-col"
+          style={{ width: TIME_COL_WIDTH, minWidth: TIME_COL_WIDTH }}
+        >
+          <div className="vtime-corner">时间</div>
+          <div className="vtime-track" style={{ height: TRACK_HEIGHT }}>
+            {ticks.map((m) => (
               <span
-                className="vnow-line vnow-across"
+                key={m}
+                className="vtime-tick"
                 style={{
-                  top: `calc(2.6rem + ${TRACK_HEIGHT}px * ${nowTop / 100})`,
+                  top: `${((m - GANTT_OPEN_MINUTES) / span) * 100}%`,
                 }}
-              />
-            ) : null}
-            {lanes.map((t) => (
-              <TherapistLane
-                key={t.id}
-                therapist={t}
-                items={byTherapist.get(t.id) || []}
-                onSelectAppointment={onSelectAppointment}
-              />
+              >
+                {formatMinutes(m)}
+              </span>
             ))}
+            {showNow ? (
+              <span className="vnow-line" style={{ top: `${nowTop}%` }} />
+            ) : null}
           </div>
+        </div>
+
+        {/* Therapist vertical swimlanes */}
+        <div className="vlanes">
+          {showNow ? (
+            <span
+              className="vnow-line vnow-across"
+              style={{
+                top: `calc(2.6rem + ${TRACK_HEIGHT}px * ${nowTop / 100})`,
+              }}
+            />
+          ) : null}
+          {lanes.map((t) => (
+            <TherapistLane
+              key={t.id}
+              therapist={t}
+              boardDate={boardDate}
+              items={byTherapist.get(t.id) || []}
+              onSelectAppointment={onSelectAppointment}
+            />
+          ))}
         </div>
       </div>
     </div>

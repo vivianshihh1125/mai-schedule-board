@@ -5,7 +5,7 @@ import { OrderDetailModal } from './components/OrderDetailModal'
 import { PasswordGate } from './components/PasswordGate'
 import { loadScheduleWithFallback } from './data/adapter'
 import { STORES } from './data/stores'
-import type { Appointment, DayKey, ScheduleSnapshot } from './types'
+import type { Appointment, ScheduleSnapshot } from './types'
 import { formatUpdatedAt } from './lib/time'
 import { isVisibleStatus } from './lib/status'
 import { AuthRequiredError, fetchAuthStatus, logoutBoard } from './lib/auth'
@@ -18,7 +18,6 @@ const DEFAULT_STORE_ID =
 
 export default function App() {
   const [authPhase, setAuthPhase] = useState<AuthPhase>('checking')
-  const [day, setDay] = useState<DayKey>('today')
   const [storeId, setStoreId] = useState<string>(DEFAULT_STORE_ID)
   const [snap, setSnap] = useState<ScheduleSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
@@ -50,7 +49,7 @@ export default function App() {
     setError(null)
     try {
       const next = await loadScheduleWithFallback({
-        day,
+        day: 'today',
         storeIds: [storeId],
         refresh: opts?.refresh,
       })
@@ -72,7 +71,7 @@ export default function App() {
     setSelected(null)
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, storeId, authPhase])
+  }, [storeId, authPhase])
 
   const visible = useMemo(() => {
     if (!snap) return null
@@ -162,27 +161,6 @@ export default function App() {
               ))}
             </select>
           </label>
-
-          <div className="day-tabs" role="tablist" aria-label="日期">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={day === 'today'}
-              className={`tab${day === 'today' ? ' active' : ''}`}
-              onClick={() => setDay('today')}
-            >
-              今日
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={day === 'tomorrow'}
-              className={`tab${day === 'tomorrow' ? ' active' : ''}`}
-              onClick={() => setDay('tomorrow')}
-            >
-              明日
-            </button>
-          </div>
         </div>
 
         <p className="updated">
@@ -198,42 +176,45 @@ export default function App() {
 
       {error ? <div className="banner error">{error}</div> : null}
 
-      <main className="main">
-        <div className="board-heading">
-          <h2>
-            {day === 'today' ? '今日' : '明日'}
-            {visible ? ` · ${visible.dateLabel}` : ''}
-          </h2>
-          <span className="count">
-            {visible
-              ? `${visible.appointments.length} 单 · ${visible.therapists.length} 位养生师`
-              : loading
-                ? '加载中'
-                : '—'}
-          </span>
-        </div>
+      <div className="board-scroll">
+        <main className="main">
+          <div className="board-heading">
+            <h2>
+              今日
+              {visible ? ` · ${visible.dateLabel}` : ''}
+            </h2>
+            <span className="count">
+              {visible
+                ? `${visible.appointments.length} 单 · ${visible.therapists.length} 位养生师`
+                : loading
+                  ? '加载中'
+                  : '—'}
+            </span>
+          </div>
 
-        {visible ? (
-          visible.appointments.length === 0 ? (
-            <div className="empty">
-              {loading ? '正在拉取排钟…' : '该日暂无可见预约'}
-            </div>
+          {visible ? (
+            visible.appointments.length === 0 ? (
+              <div className="empty">
+                {loading ? '正在拉取排钟…' : '今日暂无可见预约'}
+              </div>
+            ) : (
+              <GanttBoard
+                therapists={visible.therapists}
+                appointments={visible.appointments}
+                boardDate={visible.date}
+                onSelectAppointment={setSelected}
+              />
+            )
           ) : (
-            <GanttBoard
-              therapists={visible.therapists}
-              appointments={visible.appointments}
-              onSelectAppointment={setSelected}
-            />
-          )
-        ) : (
-          <div className="empty">{loading ? '正在拉取排钟…' : '暂无数据'}</div>
-        )}
-      </main>
+            <div className="empty">{loading ? '正在拉取排钟…' : '暂无数据'}</div>
+          )}
+        </main>
 
-      <footer className="foot">
-        <span>营业参考 10:30–24:00</span>
-        <span>只读看板 · 账号仅服务端同步</span>
-      </footer>
+        <footer className="foot">
+          <span>营业参考 10:30–24:00</span>
+          <span>只读看板 · 账号仅服务端同步</span>
+        </footer>
+      </div>
 
       {selected ? (
         <OrderDetailModal

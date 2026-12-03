@@ -8,7 +8,7 @@ import type {
 } from '../types'
 import { GANTT_CLOSE_MINUTES, GANTT_OPEN_MINUTES } from './stores'
 import { buildMockAppointments, mockDayDates, mockTherapistsForStores } from './mock'
-import { resolveDayDate } from '../lib/time'
+import { boardDateForAppointment, resolveDayDate } from '../lib/time'
 import { AuthRequiredError } from '../lib/auth'
 
 function reviveAppointment(raw: ScheduleCacheFile['appointments'][number]): Appointment {
@@ -34,16 +34,8 @@ function filterSnapshot(
   const appointments = cache.appointments
     .map(reviveAppointment)
     .filter((a) => storeIds.includes(a.storeId))
-    .filter((a) => {
-      const d = a.scheduledStartAt
-      const y = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Shanghai',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(d)
-      return y === date
-    })
+    // Board day follows actual起钟 when present (early clock-in for 明日预约).
+    .filter((a) => boardDateForAppointment(a) === date)
 
   const therapistIds = new Set(appointments.map((a) => a.therapistId))
   let therapists: Therapist[] = cache.therapists.filter(
@@ -111,7 +103,9 @@ export const httpAdapter: ScheduleDataAdapter = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           storeId: params.storeIds[0],
-          day: params.day,
+          // Always today UI; server still pulls today+tomorrow make_date
+          // so 明日预约 + 今日起钟 is not missed.
+          day: 'today',
         }),
       })
       if (!refreshRes.ok) await parseApiError(refreshRes)
