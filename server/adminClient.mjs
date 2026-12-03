@@ -7,14 +7,67 @@
  *   MAI_ADMIN_PASSWORD
  */
 
-import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs'
+import {
+  writeFileSync,
+  readFileSync,
+  mkdirSync,
+  existsSync,
+  accessSync,
+  constants as fsConstants,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
+import { STORE_MAP } from './stores.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
-const CACHE_PATH = join(ROOT, 'data', 'cache', 'schedule.json')
-const COOKIE_PATH = join(ROOT, 'data', 'cache', '.session-cookies')
+
+/**
+ * Serverless hosts (Vercel/Cursor Apps) ship a read-only `/var/task`.
+ * Prefer a writable cache dir under /tmp, fall back to repo data/cache locally.
+ */
+function resolveCacheDir() {
+  const candidates = []
+  if (process.env.MAI_CACHE_DIR) candidates.push(process.env.MAI_CACHE_DIR)
+  // Always allow /tmp on Lambda/Vercel-style runtimes
+  if (
+    process.env.VERCEL ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.CURSOR_APP_ID ||
+    process.cwd().startsWith('/var/task')
+  ) {
+    candidates.push(join(tmpdir(), 'mai-schedule-board'))
+  }
+  candidates.push(join(ROOT, 'data', 'cache'))
+  candidates.push(join(tmpdir(), 'mai-schedule-board'))
+
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, { recursive: true })
+      accessSync(dir, fsConstants.W_OK)
+      return dir
+    } catch {
+      // try next
+    }
+  }
+  return join(tmpdir(), 'mai-schedule-board')
+}
+
+let CACHE_DIR = resolveCacheDir()
+let CACHE_PATH = join(CACHE_DIR, 'schedule.json')
+let COOKIE_PATH = join(CACHE_DIR, '.session-cookies')
+
+/** In-memory jar for the current isolate (survives warm serverless invocations). */
+let memoryJar = null
+/** Last successful sync payload when disk cache cannot be written. */
+let memoryCache = null
+
+function refreshPaths() {
+  CACHE_DIR = resolveCacheDir()
+  CACHE_PATH = join(CACHE_DIR, 'schedule.json')
+  COOKIE_PATH = join(CACHE_DIR, '.session-cookies')
+}
 
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -35,11 +88,6 @@ const STATUS_LABELS = {
   11: '投诉已处理',
   12: '挂单',
 }
-
-const STORE_MAP = [
-  { id: 'luoxiu', adminId: 261, name: '罗秀创邑店' },
-  { id: 'huali', adminId: 279, name: '华理美乐源' },
-]
 
 function loadEnvFile() {
   for (const name of ['.env.local', '.env']) {
@@ -64,6 +112,9 @@ function loadEnvFile() {
   }
 }
 
+/** Business day rolls at 02:00 Asia/Shanghai (not calendar midnight). */
+const BUSINESS_DAY_ROLLOVER_HOUR = 2
+
 function shanghaiDateString(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -71,6 +122,14 @@ function shanghaiDateString(d = new Date()) {
     month: '2-digit',
     day: '2-digit',
   }).format(d)
+}
+
+/** Before 02:00 Shanghai still belongs to the previous calendar day. */
+function shanghaiBusinessDateString(d = new Date()) {
+  const shifted = new Date(
+    d.getTime() - BUSINESS_DAY_ROLLOVER_HOUR * 60 * 60 * 1000,
+  )
+  return shanghaiDateString(shifted)
 }
 
 function nextShanghaiDate(dateStr) {
@@ -111,17 +170,30 @@ function applySetCookie(jar, headers) {
 }
 
 function saveJar(jar) {
-  mkdirSync(dirname(COOKIE_PATH), { recursive: true })
-  const lines = ['# Netscape HTTP Cookie File']
-  for (const [k, v] of jar) {
-    lines.push(`wxapp.maimassage.com\tFALSE\t/\tFALSE\t0\t${k}\t${v}`)
+  memoryJar = jar
+  refreshPaths()
+  try {
+    mkdirSync(dirname(COOKIE_PATH), { recursive: true })
+    const lines = ['# Netscape HTTP Cookie File']
+    for (const [k, v] of jar) {
+      lines.push(`wxapp.maimassage.com\tFALSE\t/\tFALSE\t0\t${k}\t${v}`)
+    }
+    writeFileSync(COOKIE_PATH, lines.join('\n') + '\n')
+  } catch (err) {
+    // Read-only bundle FS (EROFS) must not abort a successful admin login.
+    console.warn('[admin] cookie jar not persisted:', err?.message || err)
   }
-  writeFileSync(COOKIE_PATH, lines.join('\n') + '\n')
 }
 
 function loadJar() {
-  if (!existsSync(COOKIE_PATH)) return new Map()
-  return parseCookieJar(readFileSync(COOKIE_PATH, 'utf8'))
+  if (memoryJar && memoryJar.size > 0) return new Map(memoryJar)
+  refreshPaths()
+  try {
+    if (!existsSync(COOKIE_PATH)) return new Map()
+    return parseCookieJar(readFileSync(COOKIE_PATH, 'utf8'))
+  } catch {
+    return new Map()
+  }
 }
 
 async function adminFetch(base, jar, path, { method = 'GET', body, headers = {} } = {}) {
@@ -226,6 +298,96 @@ function normalizeDateTime(value, fallbackDate) {
   return undefined
 }
 
+const CHANNEL_HINT =
+  /点评|大众点评|抖音|小程序|美团|高德|快手|视频号|企微|微信|电话|线下|到店|霸王餐|口碑|饿了么|支付宝|其他/
+
+function pickString(...vals) {
+  for (const v of vals) {
+    if (v == null) continue
+    if (typeof v === 'string') {
+      const t = v.trim()
+      if (t) return t
+    }
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+    if (typeof v === 'object') {
+      const nested = pickString(
+        v.name,
+        v.title,
+        v.text,
+        v.label,
+        v.value,
+        v.platform_name,
+        v.channel_name,
+      )
+      if (nested) return nested
+    }
+  }
+  return undefined
+}
+
+/** Best-effort channel/source label from FastAdmin order / project row. */
+function extractChannel(row, project) {
+  const known = pickString(
+    row.platform_text,
+    row.from_text,
+    row.source_text,
+    row.channel_text,
+    row.order_platform_text,
+    row.come_from_text,
+    row.sale_channel_text,
+    row.type_text,
+    row.order_type_text,
+    row.platform_name,
+    row.channel_name,
+    row.from_name,
+    row.platform,
+    row.channel,
+    row.source,
+    row.from,
+    row.come_from,
+    row.order_from,
+    row.book_from,
+    row.sale_channel,
+    row.order_platform,
+    project?.platform_text,
+    project?.from_text,
+    project?.channel_text,
+    project?.platform,
+    project?.channel,
+    project?.source,
+  )
+  if (known && (CHANNEL_HINT.test(known) || known.length <= 12)) return known
+
+  for (const obj of [row, project, row.store, row.user].filter(Boolean)) {
+    for (const [k, v] of Object.entries(obj)) {
+      if (/status|time|date|phone|mobile|sn$|_id$|^id$/i.test(k)) continue
+      if (typeof v === 'string' && CHANNEL_HINT.test(v)) return v.trim()
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const n = pickString(v.name, v.title, v.text, v.label)
+        if (n && CHANNEL_HINT.test(n)) return n
+      }
+    }
+  }
+  return known || undefined
+}
+
+function fieldProbe(rows) {
+  const row = rows.find((r) => r && typeof r === 'object')
+  if (!row) return null
+  const project = Array.isArray(row.orderproject) ? row.orderproject[0] : null
+  const channelSamples = []
+  for (const r of rows.slice(0, 12)) {
+    const p = Array.isArray(r.orderproject) ? r.orderproject[0] : null
+    const ch = extractChannel(r, p)
+    if (ch) channelSamples.push(ch)
+  }
+  return {
+    orderKeys: Object.keys(row).slice(0, 80),
+    projectKeys: project ? Object.keys(project).slice(0, 80) : [],
+    channelSamples: [...new Set(channelSamples)].slice(0, 12),
+  }
+}
+
 function mapRows(rows) {
   const therapists = new Map()
   const appointments = []
@@ -234,8 +396,6 @@ function mapRows(rows) {
     const adminStoreId = Number(row.store_id)
     const store = STORE_MAP.find((s) => s.adminId === adminStoreId)
     if (!store) continue
-    const storeName =
-      row.store?.store_name || row.store?.name || store.name
     const projects = row.orderproject || []
     for (const p of projects) {
       const eid = String(p.eid ?? '')
@@ -258,12 +418,32 @@ function mapRows(rows) {
         ) ||
         toIsoShanghai(p.clock_date || row.make_date, p.start_time) ||
         toIsoShanghai(row.make_date, row.make_time)
-      const scheduledEnd =
+      let scheduledEnd =
         normalizeDateTime(
           p.clock_end_date && p.over_time
             ? `${p.clock_end_date} ${p.over_time}`
             : null,
         ) || toIsoShanghai(p.clock_end_date || p.over_date || p.clock_date, p.over_time)
+      // If admin left over_time empty, keep the row with a 60-minute default window
+      // instead of dropping the appointment entirely (was a common silent drop).
+      if (scheduledStart && !scheduledEnd) {
+        const startMs = Date.parse(scheduledStart)
+        if (Number.isFinite(startMs)) {
+          const d = new Date(startMs + 60 * 60 * 1000)
+          const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Shanghai',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23',
+          }).formatToParts(d)
+          const get = (t) => parts.find((part) => part.type === t)?.value || '00'
+          scheduledEnd = `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}+08:00`
+        }
+      }
       if (!scheduledStart || !scheduledEnd) continue
 
       const status = Number(p.order_do_status)
@@ -284,6 +464,7 @@ function mapRows(rows) {
         actualEndAt: normalizeDateTime(p.actual_clock_end),
         customerNickname: row.ta_real_name || row.user_name || undefined,
         customerPhoneMasked: maskPhone(row.ta_phone || row.mobile),
+        channel: extractChannel(row, p),
         status,
         statusLabel: STATUS_LABELS[status] ?? `状态${status}`,
       })
@@ -295,6 +476,7 @@ function mapRows(rows) {
       a.name.localeCompare(b.name, 'zh-CN'),
     ),
     appointments,
+    fieldProbe: fieldProbe(rows),
   }
 }
 
@@ -342,15 +524,106 @@ async function fetchOrders(base, jar, rangeStart, rangeEnd, adminStoreIds) {
 }
 
 export function readCache() {
-  if (!existsSync(CACHE_PATH)) return null
+  if (memoryCache) return memoryCache
+  refreshPaths()
   try {
+    if (!existsSync(CACHE_PATH)) return null
     return JSON.parse(readFileSync(CACHE_PATH, 'utf8'))
   } catch {
     return null
   }
 }
 
-export async function syncSchedule({ forceLogin = false } = {}) {
+function persistCache(cache) {
+  memoryCache = cache
+  refreshPaths()
+  try {
+    mkdirSync(dirname(CACHE_PATH), { recursive: true })
+    writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2))
+  } catch (err) {
+    console.warn('[admin] schedule cache not persisted:', err?.message || err)
+  }
+}
+
+function appointmentShanghaiDate(iso) {
+  if (!iso) return null
+  try {
+    return shanghaiDateString(new Date(iso))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Merge a scoped fetch into the existing today/tomorrow multi-store cache
+ * so a single-store refresh does not wipe other shops.
+ */
+function dateInRange(d, rangeStart, rangeEnd) {
+  return Boolean(d && d >= rangeStart && d <= rangeEnd)
+}
+
+function mergeScopedIntoCache(existing, mapped, { storeIds, rangeStart, rangeEnd, rawMeta }) {
+  const storeSet = new Set(storeIds)
+  const kept = (existing?.appointments || []).filter((a) => {
+    if (!storeSet.has(a.storeId)) return true
+    const sched = appointmentShanghaiDate(a.scheduledStartAt)
+    const arrival = appointmentShanghaiDate(a.scheduledArrivalAt)
+    const actual = appointmentShanghaiDate(a.actualStartAt)
+    // Drop anything that could be refreshed by this make_date / actual window.
+    if (dateInRange(sched, rangeStart, rangeEnd)) return false
+    if (dateInRange(arrival, rangeStart, rangeEnd)) return false
+    if (dateInRange(actual, rangeStart, rangeEnd)) return false
+    return true
+  })
+
+  const therapistsById = new Map()
+  for (const t of existing?.therapists || []) {
+    if (!storeSet.has(t.storeId)) therapistsById.set(t.id, t)
+  }
+  for (const t of mapped.therapists) therapistsById.set(t.id, t)
+
+  const today = shanghaiBusinessDateString()
+  const tomorrow = nextShanghaiDate(today)
+  const appointments = [...kept, ...mapped.appointments]
+
+  return {
+    syncedAt: new Date().toISOString(),
+    source: 'api',
+    rangeStart: existing?.rangeStart || today,
+    rangeEnd: existing?.rangeEnd || tomorrow,
+    stores: STORE_MAP,
+    therapists: [...therapistsById.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, 'zh-CN'),
+    ),
+    appointments,
+    meta: {
+      rawTotal: rawMeta?.rawTotal,
+      rawFetched: rawMeta?.rawFetched,
+      appointmentCount: appointments.length,
+      cacheDir: CACHE_DIR,
+      fieldProbe: mapped.fieldProbe,
+      scoped: { storeIds, rangeStart, rangeEnd },
+    },
+  }
+}
+
+/**
+ * Sync from FastAdmin.
+ *
+ * Options:
+ * - storeId / storeIds: limit to those board store ids (default: all cooperating)
+ * - day: 'today' keeps make_date window today→tomorrow (so 明日预约 + 今日起钟
+ *   is not missed). 'tomorrow' = tomorrow only. omit → today+tomorrow.
+ * - forceLogin: drop cookie jar and re-auth
+ *
+ * Scoped syncs merge into the existing cache instead of replacing it.
+ */
+export async function syncSchedule({
+  forceLogin = false,
+  storeId,
+  storeIds,
+  day,
+} = {}) {
   loadEnvFile()
   const base = (process.env.MAI_ADMIN_BASE || 'https://wxapp.maimassage.com').replace(
     /\/$/,
@@ -362,14 +635,60 @@ export async function syncSchedule({ forceLogin = false } = {}) {
     throw new Error('Missing MAI_ADMIN_USER / MAI_ADMIN_PASSWORD in env')
   }
 
+  const requestedIds = storeIds?.length
+    ? storeIds
+    : storeId
+      ? [storeId]
+      : null
+  let selectedStores = STORE_MAP
+  if (requestedIds) {
+    selectedStores = requestedIds
+      .map((id) => STORE_MAP.find((s) => s.id === id))
+      .filter(Boolean)
+    if (selectedStores.length === 0) {
+      throw new Error('未知门店')
+    }
+  }
+
+  // Business-day「今日」(rolls at 02:00 Asia/Shanghai).
+  const today = shanghaiBusinessDateString()
+  let rangeStart = today
+  let rangeEnd = nextShanghaiDate(today)
+  // Board is today-only, but FastAdmin filters by 预约到店(make_date). Keep
+  // next calendar/business day in the window so early clock-ins still sync.
+  if (day === 'today' || day == null) {
+    rangeStart = today
+    rangeEnd = nextShanghaiDate(today)
+  } else if (day === 'tomorrow') {
+    rangeStart = nextShanghaiDate(today)
+    rangeEnd = rangeStart
+  } else {
+    throw new Error('day 仅支持 today / tomorrow')
+  }
+
+  const scoped = Boolean(requestedIds)
+
   const jar = forceLogin ? new Map() : loadJar()
   await ensureLogin(base, jar, user, password)
 
-  const rangeStart = shanghaiDateString()
-  const rangeEnd = nextShanghaiDate(rangeStart)
-  const adminIds = STORE_MAP.map((s) => s.adminId)
+  const adminIds = selectedStores.map((s) => s.adminId)
   const data = await fetchOrders(base, jar, rangeStart, rangeEnd, adminIds)
   const mapped = mapRows(data.rows)
+  const rawMeta = {
+    rawTotal: data.total,
+    rawFetched: data.rows.length,
+  }
+
+  if (scoped) {
+    const cache = mergeScopedIntoCache(readCache(), mapped, {
+      storeIds: selectedStores.map((s) => s.id),
+      rangeStart,
+      rangeEnd,
+      rawMeta,
+    })
+    persistCache(cache)
+    return cache
+  }
 
   const cache = {
     syncedAt: new Date().toISOString(),
@@ -380,14 +699,14 @@ export async function syncSchedule({ forceLogin = false } = {}) {
     therapists: mapped.therapists,
     appointments: mapped.appointments,
     meta: {
-      rawTotal: data.total,
-      rawFetched: data.rows.length,
+      ...rawMeta,
       appointmentCount: mapped.appointments.length,
+      cacheDir: CACHE_DIR,
+      fieldProbe: mapped.fieldProbe,
     },
   }
 
-  mkdirSync(dirname(CACHE_PATH), { recursive: true })
-  writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2))
+  persistCache(cache)
   return cache
 }
 

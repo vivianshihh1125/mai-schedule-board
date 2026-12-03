@@ -151,12 +151,14 @@ export function buildMockAppointments(
       therapistId: t('lx-01').id,
       therapistName: t('lx-01').name,
       serviceName: '头疗 45分钟',
+      // 明日预约到店，但今日已提前起钟 → 应出现在今日甘特
       scheduledArrivalAt: shanghaiDateTime(dateTomorrow, '14:30'),
       scheduledStartAt: shanghaiDateTime(dateTomorrow, '14:30'),
       scheduledEndAt: shanghaiDateTime(dateTomorrow, '15:15'),
+      actualStartAt: shanghaiDateTime(dateToday, '21:10'),
       customerNickname: '阿姐',
       customerPhoneMasked: '158****2200',
-      status: 1,
+      status: 2,
     }),
     apt({
       id: 'm9',

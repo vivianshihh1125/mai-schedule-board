@@ -13,13 +13,13 @@ npm install
 npm run sync                 # 从 FastAdmin 拉今日+明日并缓存
 npm run dev                  # http://127.0.0.1:5173
 # 生产 / publish-app：
-npm run build && npm start   # Node 托管 dist + /api/*
+npm run build && npm start   # Next.js serves UI + /api/*   # Node 托管 dist + /api/*
 ```
 
 ### 环境变量（全部服务端）
 | 变量 | 用途 |
 |------|------|
-| `BOARD_ACCESS_PASSWORD` | 分享门禁；空则不设密码门 |
+| `BOARD_ACCESS_PASSWORD` | 分享门禁（必填）；未设置则拒绝排钟/刷新 |
 | `BOARD_SESSION_SECRET` | 可选，会话 HMAC |
 | `MAI_ADMIN_USER` / `MAI_ADMIN_PASSWORD` | 后台同步（仅 `/api/refresh`） |
 

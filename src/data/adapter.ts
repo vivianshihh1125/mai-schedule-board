@@ -8,7 +8,7 @@ import type {
 } from '../types'
 import { GANTT_CLOSE_MINUTES, GANTT_OPEN_MINUTES } from './stores'
 import { buildMockAppointments, mockDayDates, mockTherapistsForStores } from './mock'
-import { resolveDayDate } from '../lib/time'
+import { boardDateForAppointment, resolveDayDate } from '../lib/time'
 import { AuthRequiredError } from '../lib/auth'
 
 function reviveAppointment(raw: ScheduleCacheFile['appointments'][number]): Appointment {
@@ -34,16 +34,8 @@ function filterSnapshot(
   const appointments = cache.appointments
     .map(reviveAppointment)
     .filter((a) => storeIds.includes(a.storeId))
-    .filter((a) => {
-      const d = a.scheduledStartAt
-      const y = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Shanghai',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(d)
-      return y === date
-    })
+    // Board day follows actual起钟 when present (early clock-in for 明日预约).
+    .filter((a) => boardDateForAppointment(a) === date)
 
   const therapistIds = new Set(appointments.map((a) => a.therapistId))
   let therapists: Therapist[] = cache.therapists.filter(
@@ -108,6 +100,13 @@ export const httpAdapter: ScheduleDataAdapter = {
       const refreshRes = await fetch('/api/refresh', {
         method: 'POST',
         credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storeId: params.storeIds[0],
+          // Always today UI; server still pulls today+tomorrow make_date
+          // so 明日预约 + 今日起钟 is not missed.
+          day: 'today',
+        }),
       })
       if (!refreshRes.ok) await parseApiError(refreshRes)
       const refreshBody = await refreshRes.json()
@@ -133,8 +132,18 @@ export async function loadScheduleWithFallback(
     return await httpAdapter.loadSchedule(params)
   } catch (err) {
     if (err instanceof AuthRequiredError) throw err
-    console.warn('[schedule] API unavailable, using mock:', err)
-    const snap = await mockAdapter.loadSchedule(params)
-    return { ...snap, source: 'mock' }
+    // Never silently show mock appointments on the real board — that hides live orders.
+    // Mock is only for explicit local demos via ?mock=1.
+    const wantMock =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('mock') === '1'
+    if (wantMock) {
+      console.warn('[schedule] API unavailable, using mock (?mock=1):', err)
+      const snap = await mockAdapter.loadSchedule(params)
+      return { ...snap, source: 'mock' }
+    }
+    throw err instanceof Error
+      ? err
+      : new Error(String(err || '排钟接口不可用'))
   }
 }

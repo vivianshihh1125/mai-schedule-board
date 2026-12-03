@@ -1,5 +1,7 @@
 /** Lightweight mock cache when admin sync is unavailable. */
 
+const BUSINESS_DAY_ROLLOVER_HOUR = 2
+
 function shanghaiDateString(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -7,6 +9,13 @@ function shanghaiDateString(d = new Date()) {
     month: '2-digit',
     day: '2-digit',
   }).format(d)
+}
+
+function shanghaiBusinessDateString(d = new Date()) {
+  const shifted = new Date(
+    d.getTime() - BUSINESS_DAY_ROLLOVER_HOUR * 60 * 60 * 1000,
+  )
+  return shanghaiDateString(shifted)
 }
 
 function nextDay(dateStr) {
@@ -21,7 +30,7 @@ function iso(date, hm) {
 }
 
 export function buildMockCache() {
-  const today = shanghaiDateString()
+  const today = shanghaiBusinessDateString()
   const tomorrow = nextDay(today)
   const therapists = [
     { id: 'mock-1', name: '演示甲', storeId: 'luoxiu', workName: '1号养生师' },
@@ -45,6 +54,7 @@ export function buildMockCache() {
       actualStartAt: iso(today, '14:05'),
       actualEndAt: iso(today, '15:05'),
       customerPhoneMasked: '138****0000',
+      channel: '小程序',
       status: 6,
       statusLabel: '待评价',
     },
@@ -62,6 +72,7 @@ export function buildMockCache() {
       scheduledStartAt: iso(today, '16:30'),
       scheduledEndAt: iso(today, '17:00'),
       customerPhoneMasked: '139****1111',
+      channel: '点评',
       status: 0,
       statusLabel: '待到店',
     },
@@ -78,6 +89,7 @@ export function buildMockCache() {
       scheduledArrivalAt: iso(tomorrow, '11:00'),
       scheduledStartAt: iso(tomorrow, '11:00'),
       scheduledEndAt: iso(tomorrow, '11:45'),
+      channel: '抖音',
       status: 1,
       statusLabel: '待起钟',
     },

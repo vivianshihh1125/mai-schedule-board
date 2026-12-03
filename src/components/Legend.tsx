@@ -75,7 +75,7 @@ export function Legend() {
           </div>
         </div>
         <p className="legend-note">
-          已完成含原「已完成 / 待评价 / 已评价」；不展示待支付、退款中、已退款、已关闭
+          已完成含原「已完成 / 待评价 / 已评价」；不展示待支付、退款中、已退款、已取消、已关闭
         </p>
       </div>
     </section>

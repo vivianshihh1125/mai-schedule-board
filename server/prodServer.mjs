@@ -8,19 +8,16 @@
 
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, statSync } from 'node:fs'
-import { join, extname, dirname } from 'node:path'
+import { join, extname, dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { syncSchedule, readCache } from './adminClient.mjs'
-import { buildMockCache } from './mockCache.mjs'
 import {
-  clearSessionCookie,
-  isGateEnabled,
-  loadEnvFile,
-  mintSessionCookie,
-  readJsonBody,
-  readSession,
-  verifyPassword,
-} from './boardAuth.mjs'
+  handleAuthLogin,
+  handleAuthLogout,
+  handleAuthStatus,
+  handleRefresh,
+  handleSchedule,
+} from './webApi.mjs'
+import { isGateEnabled, loadEnvFile } from './boardAuth.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
@@ -49,87 +46,82 @@ function sendJson(res, status, body, headers = {}) {
   res.end(JSON.stringify(body))
 }
 
-async function resolveCache({ force = false } = {}) {
-  if (!force) {
-    const existing = readCache()
-    if (existing) return existing
+async function nodeReqToWebRequest(req, url) {
+  const host = req.headers.host || `127.0.0.1:${PORT}`
+  const headers = new Headers()
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (v == null) continue
+    headers.set(k, Array.isArray(v) ? v.join(', ') : String(v))
   }
-  try {
-    return await syncSchedule()
-  } catch (err) {
-    const existing = readCache()
-    if (existing) return existing
-    console.warn('[prod] sync failed, using mock:', err?.message || err)
-    return buildMockCache()
+  const init = { method: req.method || 'GET', headers }
+  if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    init.body = Buffer.concat(chunks)
   }
+  return new Request(`http://${host}${url}`, init)
 }
 
-function requireAuth(req, res) {
-  if (readSession(req).ok) return true
-  sendJson(res, 401, { ok: false, error: '未授权', code: 'UNAUTHORIZED' })
-  return false
+async function writeWebResponse(res, response) {
+  const headers = {}
+  response.headers.forEach((v, k) => {
+    headers[k] = v
+  })
+  const buf = Buffer.from(await response.arrayBuffer())
+  res.writeHead(response.status, headers)
+  res.end(buf)
 }
 
 async function handleApi(req, res, url) {
+  const request = await nodeReqToWebRequest(req, url)
+  let response
   if (url === '/api/auth/status' && req.method === 'GET') {
-    const enabled = isGateEnabled()
-    return sendJson(res, 200, {
-      ok: true,
-      required: enabled,
-      authenticated: readSession(req).ok,
-    })
+    response = await handleAuthStatus(request)
+  } else if (url === '/api/auth/login' && req.method === 'POST') {
+    response = await handleAuthLogin(request)
+  } else if (url === '/api/auth/logout' && req.method === 'POST') {
+    response = await handleAuthLogout()
+  } else if (url === '/api/schedule' && req.method === 'GET') {
+    response = await handleSchedule(request)
+  } else if (url === '/api/refresh' && req.method === 'POST') {
+    response = await handleRefresh(request)
+  } else {
+    return false
   }
-  if (url === '/api/auth/login' && req.method === 'POST') {
-    const body = await readJsonBody(req)
-    if (!isGateEnabled()) {
-      return sendJson(res, 200, { ok: true, authenticated: true, open: true })
-    }
-    if (!verifyPassword(body.password)) {
-      return sendJson(res, 401, { ok: false, error: '密码错误' })
-    }
-    const { header } = mintSessionCookie()
-    return sendJson(res, 200, { ok: true, authenticated: true }, { 'Set-Cookie': header })
-  }
-  if (url === '/api/auth/logout' && req.method === 'POST') {
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() })
-  }
-  if (url === '/api/schedule' && req.method === 'GET') {
-    if (!requireAuth(req, res)) return
-    const cache = await resolveCache()
-    return sendJson(res, 200, cache)
-  }
-  if (url === '/api/refresh' && req.method === 'POST') {
-    if (!requireAuth(req, res)) return
-    try {
-      const cache = await syncSchedule()
-      return sendJson(res, 200, {
-        ok: true,
-        syncedAt: cache.syncedAt,
-        appointmentCount: cache.appointments.length,
-        therapistCount: cache.therapists.length,
-        cache,
-      })
-    } catch (err) {
-      const fallback = readCache() || buildMockCache()
-      return sendJson(res, 200, {
-        ok: true,
-        warning: String(err?.message || err),
-        syncedAt: fallback.syncedAt,
-        appointmentCount: fallback.appointments.length,
-        therapistCount: fallback.therapists.length,
-        cache: fallback,
-      })
-    }
-  }
-  return false
+  await writeWebResponse(res, response)
+  return true
 }
 
 function serveStatic(req, res, urlPath) {
-  let rel = urlPath === '/' ? '/index.html' : urlPath
-  // SPA fallback
-  let file = join(DIST, rel)
+  let decoded
+  try {
+    decoded = decodeURIComponent(urlPath)
+  } catch {
+    res.writeHead(400)
+    res.end('Bad path')
+    return
+  }
+  // Reject null bytes and ".." segments before joining (path traversal).
+  if (decoded.includes('\0') || decoded.split('/').includes('..')) {
+    res.writeHead(400)
+    res.end('Bad path')
+    return
+  }
+
+  const distRoot = resolve(DIST)
+  const rel = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '')
+  let file = resolve(distRoot, rel)
+
+  // Resolved path must stay inside dist/ (handles absolute / encoded escapes).
+  if (file !== distRoot && !file.startsWith(distRoot + sep)) {
+    res.writeHead(403)
+    res.end('Forbidden')
+    return
+  }
+
+  // SPA fallback — only to a file that is still under dist/
   if (!existsSync(file) || !statSync(file).isFile()) {
-    file = join(DIST, 'index.html')
+    file = join(distRoot, 'index.html')
   }
   if (!existsSync(file)) {
     res.writeHead(404)
@@ -159,5 +151,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[schedule-board] listening on http://0.0.0.0:${PORT}`)
-  console.log(`[schedule-board] gate=${isGateEnabled() ? 'on' : 'off (no BOARD_ACCESS_PASSWORD)'}`)
+  console.log(
+    `[schedule-board] gate=${isGateEnabled() ? 'on' : 'MISCONFIGURED (BOARD_ACCESS_PASSWORD required)'}`,
+  )
 })
