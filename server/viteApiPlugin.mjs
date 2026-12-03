@@ -44,6 +44,15 @@ async function resolveCache({ force = false } = {}) {
 }
 
 function requireBoardAuth(req, res) {
+  // Fail closed: unset BOARD_ACCESS_PASSWORD never authorizes schedule/refresh.
+  if (!isGateEnabled()) {
+    sendJson(res, 503, {
+      ok: false,
+      error: '访问密码未配置',
+      code: 'GATE_MISCONFIGURED',
+    })
+    return false
+  }
   const session = readSession(req)
   if (session.ok) return true
   sendJson(res, 401, { ok: false, error: '未授权', code: 'UNAUTHORIZED' })
@@ -56,19 +65,23 @@ function attachApi(middlewares) {
       const url = req.url?.split('?')[0]
 
       if (url === '/api/auth/status' && req.method === 'GET') {
-        const enabled = isGateEnabled()
         const session = readSession(req)
         return sendJson(res, 200, {
           ok: true,
-          required: enabled,
+          required: true,
           authenticated: session.ok,
+          configured: isGateEnabled(),
         })
       }
 
       if (url === '/api/auth/login' && req.method === 'POST') {
         const body = await readJsonBody(req)
         if (!isGateEnabled()) {
-          return sendJson(res, 200, { ok: true, authenticated: true, open: true })
+          return sendJson(res, 503, {
+            ok: false,
+            error: '访问密码未配置',
+            code: 'GATE_MISCONFIGURED',
+          })
         }
         if (!verifyPassword(body.password)) {
           return sendJson(res, 401, { ok: false, error: '密码错误' })

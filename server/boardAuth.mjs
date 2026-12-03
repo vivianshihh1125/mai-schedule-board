@@ -1,6 +1,6 @@
 /**
  * Board share-password auth (server-only).
- * Env: BOARD_ACCESS_PASSWORD (required to enable gate)
+ * Env: BOARD_ACCESS_PASSWORD (required — fail closed when unset)
  * Optional: BOARD_SESSION_SECRET (HMAC key; defaults derived from password)
  *
  * Never import this from client code.
@@ -48,11 +48,12 @@ function sessionSecret() {
   loadEnvFile()
   if (process.env.BOARD_SESSION_SECRET) return process.env.BOARD_SESSION_SECRET
   const pw = accessPassword()
-  if (!pw) return 'dev-open-board'
+  // No open-board fallback: without a password we never mint/accept sessions.
+  if (!pw) return createHash('sha256').update('mai-board-session:unconfigured').digest('hex')
   return createHash('sha256').update(`mai-board-session:${pw}`).digest('hex')
 }
 
-/** Gate disabled when password env is empty (local/open mode). */
+/** True when BOARD_ACCESS_PASSWORD is configured (gate can issue sessions). */
 export function isGateEnabled() {
   return Boolean(accessPassword())
 }
@@ -74,11 +75,15 @@ function safeEqualStr(a, b) {
 
 export function verifyPassword(input) {
   const expected = accessPassword()
-  if (!expected) return true
+  // Fail closed: empty password never authenticates.
+  if (!expected) return false
   return safeEqualStr(String(input ?? ''), expected)
 }
 
 export function mintSessionCookie() {
+  if (!isGateEnabled()) {
+    throw new Error('BOARD_ACCESS_PASSWORD is required to mint a session')
+  }
   const exp = Math.floor(Date.now() / 1000) + MAX_AGE_SEC
   const nonce = randomBytes(8).toString('base64url')
   const payload = `v1.${exp}.${nonce}`
@@ -109,9 +114,13 @@ function parseCookies(req) {
   return out
 }
 
+/**
+ * Fail closed: unset BOARD_ACCESS_PASSWORD → never ok.
+ * Valid HttpOnly signed cookie required when password is configured.
+ */
 export function readSession(req) {
   if (!isGateEnabled()) {
-    return { ok: true, open: true }
+    return { ok: false, misconfigured: true }
   }
   const cookies = parseCookies(req)
   const token = cookies[COOKIE_NAME]

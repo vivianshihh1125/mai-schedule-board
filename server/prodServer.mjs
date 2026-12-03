@@ -65,6 +65,15 @@ async function resolveCache({ force = false } = {}) {
 }
 
 function requireAuth(req, res) {
+  // Fail closed: unset BOARD_ACCESS_PASSWORD never authorizes schedule/refresh.
+  if (!isGateEnabled()) {
+    sendJson(res, 503, {
+      ok: false,
+      error: '访问密码未配置',
+      code: 'GATE_MISCONFIGURED',
+    })
+    return false
+  }
   if (readSession(req).ok) return true
   sendJson(res, 401, { ok: false, error: '未授权', code: 'UNAUTHORIZED' })
   return false
@@ -72,17 +81,22 @@ function requireAuth(req, res) {
 
 async function handleApi(req, res, url) {
   if (url === '/api/auth/status' && req.method === 'GET') {
-    const enabled = isGateEnabled()
+    // Password gate is always required for schedule data (fail closed).
     return sendJson(res, 200, {
       ok: true,
-      required: enabled,
+      required: true,
       authenticated: readSession(req).ok,
+      configured: isGateEnabled(),
     })
   }
   if (url === '/api/auth/login' && req.method === 'POST') {
     const body = await readJsonBody(req)
     if (!isGateEnabled()) {
-      return sendJson(res, 200, { ok: true, authenticated: true, open: true })
+      return sendJson(res, 503, {
+        ok: false,
+        error: '访问密码未配置',
+        code: 'GATE_MISCONFIGURED',
+      })
     }
     if (!verifyPassword(body.password)) {
       return sendJson(res, 401, { ok: false, error: '密码错误' })
@@ -183,5 +197,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[schedule-board] listening on http://0.0.0.0:${PORT}`)
-  console.log(`[schedule-board] gate=${isGateEnabled() ? 'on' : 'off (no BOARD_ACCESS_PASSWORD)'}`)
+  console.log(
+    `[schedule-board] gate=${isGateEnabled() ? 'on' : 'MISCONFIGURED (BOARD_ACCESS_PASSWORD required)'}`,
+  )
 })
