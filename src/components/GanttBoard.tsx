@@ -269,7 +269,7 @@ function TherapistLane({
             key={a.id}
             appointment={a}
             boardDate={boardDate}
-            zIndex={10 + index}
+            zIndex={1 + index}
             onSelect={onSelectAppointment}
           />
         ))}

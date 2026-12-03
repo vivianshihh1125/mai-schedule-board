@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { GanttBoard } from './components/GanttBoard'
 import { Legend } from './components/Legend'
 import { OrderDetailModal } from './components/OrderDetailModal'
@@ -23,6 +23,8 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Appointment | null>(null)
+  /** First ready load can use cache; store changes force scoped refresh. */
+  const storeLoadOnce = useRef(true)
 
   useEffect(() => {
     let cancelled = false
@@ -69,7 +71,9 @@ export default function App() {
   useEffect(() => {
     if (authPhase !== 'ready') return
     setSelected(null)
-    void load()
+    const refreshOnStoreSwitch = !storeLoadOnce.current
+    storeLoadOnce.current = false
+    void load({ refresh: refreshOnStoreSwitch })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeId, authPhase])
 
